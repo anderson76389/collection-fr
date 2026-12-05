@@ -12,3 +12,25 @@ gen
 generated-src/
 .kotlin
 *.jks
+
+# Local secrets and generated reports (never publish signing material)
+.env
+.env.*
+!.env.example
+!.env.sample
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+*.jks.bak
+*.keystore.bak
+**/local.properties
+__pycache__/
+*.pyc
+/offline-export/
+/upgrade/
+/android-audit/
+/scanmanga-probe/
+/maintenance-report.json
+/upgrade-test-report.json

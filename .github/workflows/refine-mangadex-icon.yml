@@ -1,10 +1,6 @@
 name: One-time high-resolution MangaDex logo update
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/refine-mangadex-icon.yml"
   workflow_dispatch:
 
 permissions:
@@ -13,11 +9,12 @@ permissions:
 
 jobs:
   refine-icon:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Check out sources
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: main
       - name: Install local PNG tools

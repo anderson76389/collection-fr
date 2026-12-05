@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """One-off, fail-closed release / Actions housekeeping.
 
-Preserve every current Mihon download URL, the first four and last four releases,
-and all old releases which have ever registered downloads. Old downloaded releases
-are only marked as prereleases, which leaves their URLs accessible.
+Preserve every current and historical Mihon download URL, including rollback files.
+Old releases can only be marked as prereleases; never delete a release or asset.
 Git commits, tags and branches are never rewritten by this utility.
 """
 import base64
@@ -17,13 +16,15 @@ from urllib.request import Request, urlopen
 
 REPO = os.environ["GITHUB_REPOSITORY"]
 TOKEN = os.environ["GH_TOKEN"]
-DRY_RUN = os.environ.get("MAINTENANCE_DRY_RUN", "true").lower() in ("1", "yes", "true")
+DRY_RUN = os.environ.get("MAINTENANCE_DRY_RUN", "true").lower() not in ("0", "no", "false")
+PRUNE_ACTIONS = os.environ.get("MAINTENANCE_PRUNE_ACTIONS", "false").lower() in ("1", "yes", "true")
+ROLLBACK_INDEX = "f815983fcdc2bf287b254c67de7c0077873b09c9"
 RUN_ID = int(os.environ.get("GITHUB_RUN_ID") or 0)
 BASE = f"https://api.github.com/repos/{REPO}"
 UTC = dt.timezone.utc
 NOW = dt.datetime.now(UTC)
 REPORT = {"dry_run": DRY_RUN, "repo": REPO, "checked_at": NOW.isoformat(),
-          "archived_releases": [], "pruned_zero_download_releases": [],
+          "archived_releases": [], "eligible_action_runs": [],
           "deleted_action_runs": [], "protected_release_tags": [],
           "skipped": [], "warnings": []}
 
@@ -61,8 +62,8 @@ def paginated(path: str, limit=1000):
     return found
 
 
-def read_live_index():
-    response = api("/contents/index.json?ref=repo")
+def read_index(ref="repo"):
+    response = api(f"/contents/index.json?ref={quote(ref, safe='')}")
     content = base64.b64decode(response["content"]).decode("utf-8")
     index = json.loads(content)
     extensions = index["extensionList"]["extensions"]
@@ -98,65 +99,60 @@ def age_days(release):
 
 
 def maintain_releases():
-    extensions = read_live_index()
+    extensions = read_index()
     all_releases = paginated("/releases")
-    if len(all_releases) < 8:
-        REPORT["warnings"].append("Fewer than eight releases; no release pruning")
-        return
+    # Verify both the live catalogue and the known signed upgrade baseline.
     indexed = live_assets(extensions, all_releases)
-    ordered = sorted(all_releases, key=lambda x: (x["published_at"], x["id"]))
-    protected = indexed | {r["tag_name"] for r in ordered[:4] + ordered[-4:]}
+    rollback = live_assets(read_index(ROLLBACK_INDEX), all_releases)
+    ordered = sorted(
+        (r for r in all_releases if r.get("published_at") and not r.get("draft")),
+        key=lambda x: (x["published_at"], x["id"]),
+    )
+    protected = indexed | rollback | {r["tag_name"] for r in ordered[:4] + ordered[-4:]}
     REPORT["protected_release_tags"] = sorted(protected)
+    if len(ordered) < 8:
+        REPORT["warnings"].append("Fewer than eight published releases; no archival")
+        return
     for release in ordered:
         tag = release["tag_name"]
-        if tag in protected:
+        if tag in protected or release.get("prerelease") or age_days(release) < 7:
             continue
-        downloads = sum(asset.get("download_count", 0) for asset in release["assets"])
-        # When a release was actually downloaded, keep every historical URL working.
-        if downloads > 0:
-            if not release.get("prerelease", False) and not release.get("draft", False):
-                if not DRY_RUN:
-                    api(f"/releases/{release['id']}", method="PATCH", payload={"prerelease": True})
-                REPORT["archived_releases"].append(tag)
-            continue
-        # With no recorded downloads, prune only a sufficiently old release
-        # that is not referenced by the live index at deletion time.
-        if release.get("draft") or age_days(release) < 7:
-            REPORT["skipped"].append(f"Young/draft: {tag}")
-            continue
-        refreshed = read_live_index()
-        current = live_assets(refreshed, all_releases)
-        if tag in current:
+        # Re-read the live index just before a metadata-only change. Existing APK/JAR
+        # URLs continue working regardless of download counters.
+        if tag in live_assets(read_index(), all_releases):
             REPORT["skipped"].append(f"Re-referenced: {tag}")
             continue
         if not DRY_RUN:
-            api(f"/releases/{release['id']}", method="DELETE")
-        REPORT["pruned_zero_download_releases"].append(tag)
+            api(f"/releases/{release['id']}", method="PATCH", payload={"prerelease": True})
+        REPORT["archived_releases"].append(tag)
 
 
 def maintain_actions():
     runs = paginated("/actions/runs")
-    newest_for_workflow = {}
+    # Keep the latest run and latest result of every kind for each workflow.
+    newest = {}
     for run in runs:
-        key = run.get("workflow_id")
-        if key not in newest_for_workflow:
-            newest_for_workflow[key] = run["id"]
-    threshold = NOW - dt.timedelta(days=30)
-    # Keep the most recent 150 runs, everything under 30 days, active runs,
-    # and the latest run for each workflow. Limit deletions per invocation.
+        newest.setdefault((run.get("workflow_id"), "any"), run["id"])
+        newest.setdefault((run.get("workflow_id"), run.get("conclusion")), run["id"])
+    keep = set(newest.values())
+    threshold = NOW - dt.timedelta(days=60)
+    protected_sha_prefixes = REPORT["protected_release_tags"]
     for position, run in enumerate(runs):
-        if len(REPORT["deleted_action_runs"]) >= 100:
+        if len(REPORT["eligible_action_runs"]) >= 100:
             break
         created = dt.datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
-        if (position < 150 or created >= threshold or run.get("status") != "completed"
-                or run["id"] == RUN_ID or run["id"] in newest_for_workflow.values()):
+        if (position < 200 or created >= threshold or run.get("status") != "completed"
+                or run["id"] == RUN_ID or run["id"] in keep
+                or any(run.get("head_sha", "").startswith(tag) for tag in protected_sha_prefixes)):
             continue
-        if not DRY_RUN:
-            try:
-                api(f"/actions/runs/{run['id']}", method="DELETE")
-            except RuntimeError as exc:
-                REPORT["warnings"].append(str(exc))
-                continue
+        REPORT["eligible_action_runs"].append(run["id"])
+        if DRY_RUN or not PRUNE_ACTIONS:
+            continue
+        try:
+            api(f"/actions/runs/{run['id']}", method="DELETE")
+        except RuntimeError as exc:
+            REPORT["warnings"].append(str(exc))
+            continue
         REPORT["deleted_action_runs"].append(run["id"])
 
 

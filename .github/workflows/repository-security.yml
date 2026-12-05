@@ -1,0 +1,23 @@
+name: Repository security checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  security-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check tracked files for private credentials and pinned actions
+        run: python3 .github/scripts/check_repository_security.py
+      - name: Validate maintenance and publication scripts
+        run: python3 -m py_compile .github/scripts/check_repository_security.py .github/scripts/maintain_github_history.py .github/scripts/publish_index.py
