@@ -13,7 +13,6 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import keiyoushi.utils.runWebView
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
@@ -26,17 +25,14 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.time.Duration.Companion.seconds
 
 /**
- * Source-local reader fallback. It captures the site's own /lel/ request rather than
- * trying to extract the now-dynamic sml/sme variables from an obfuscated script.
+ * Source-local reader: observe the site's actual /lel/ response in the chapter
+ * WebView, without aborting or replaying its request in a different origin.
  *
  * Intentionally kept inside Scan-Manga: no shared WebView/core behavior is changed.
  */
 internal object ScanMangaReader {
-    data class LelCall(val url: String, val headers: Map<String, String>, val body: String)
-
     class ChallengeRequired : Exception("Cloudflare demande une vérification dans la WebView.")
 
     // Chromium's reflection bridge resolves each Method's declaring class by its exact
@@ -138,7 +134,7 @@ internal object ScanMangaReader {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    fun capture(chapterUrl: String, chapterId: Int, userAgent: String): LelCall {
+    fun capture(chapterUrl: String, chapterId: Int, userAgent: String): String {
         check(Looper.myLooper() != Looper.getMainLooper()) {
             "Le lecteur Scan-Manga ne doit pas bloquer le fil principal Android."
         }
@@ -150,7 +146,8 @@ internal object ScanMangaReader {
         val bridgeName = "makoffLel" + UUID.randomUUID().toString().replace("-", "")
         val latch = CountDownLatch(1)
         val completed = AtomicBoolean(false)
-        val call = AtomicReference<LelCall?>()
+        val payload = AtomicReference<String?>()
+        val lastReaderError = AtomicReference<String?>()
         val failure = AtomicReference<Exception?>()
         val viewRef = AtomicReference<WebView?>()
         val main = Handler(Looper.getMainLooper())
@@ -174,13 +171,21 @@ internal object ScanMangaReader {
                     ) {
                         return
                     }
-                    val body = data.getString("body")
-                    val requestJson = JSONObject(body)
-                    if (!requestJson.has("a") || !requestJson.has("b") || !requestJson.has("c")) return
-                    val headerJson = data.getJSONObject("headers")
-                    val headers = headerJson.keys().asSequence().associateWith { headerJson.getString(it) }
+                    val code = data.optInt("status")
+                    val body = data.optString("body")
+                    if (code != 200 || body.isBlank()) {
+                        lastReaderError.set(
+                            if (code == 0) {
+                                "Scan-Manga : le navigateur n'a pas reçu la réponse du lecteur."
+                            } else {
+                                "Scan-Manga : API lecteur HTTP $code" +
+                                    if (body.isBlank()) ", réponse vide." else "."
+                            },
+                        )
+                        return
+                    }
                     if (completed.compareAndSet(false, true)) {
-                        call.set(LelCall(capturedUrl.toString(), headers, body))
+                        payload.set(body)
                         latch.countDown()
                     }
                 } catch (_: Exception) {
@@ -191,22 +196,64 @@ internal object ScanMangaReader {
 
         val hook = """
             (function () {
+                if (window.__collectionFrReaderObserver) return;
+                window.__collectionFrReaderObserver = true;
+                const matches = function(input) {
+                    try {
+                        const url = new URL(String((input && input.url) || input), location.href);
+                        return url.protocol === "https:" &&
+                            url.host === "$expectedHost" &&
+                            url.pathname === "$expectedPath" ? url.href : null;
+                    } catch (_) {
+                        return null;
+                    }
+                };
+                const report = function(url, status, body) {
+                    try {
+                        window.$bridgeName.post(JSON.stringify({url: url, status: status, body: body}));
+                    } catch (_) {}
+                };
                 const originalFetch = window.fetch;
-                window.fetch = function (input, init) {
-                    const target = String((input && input.url) || input);
-                    if (!target.includes("$expectedPath")) return originalFetch.apply(this, arguments);
-                    const request = new Request(input, init);
-                    // The site's cross-origin /lel/ fetch requires a CORS preflight
-                    // that fails in an Android WebView. Capture its request and let
-                    // the native OkHttp client perform the POST instead.
-                    request.clone().text().then(function (body) {
-                        window.$bridgeName.post(JSON.stringify({
-                            url: request.url,
-                            headers: Object.fromEntries(request.headers),
-                            body: body
-                        }));
-                    });
-                    return new Promise(function () {});
+                if (originalFetch) {
+                    window.fetch = function(input, init) {
+                        const target = matches(input);
+                        const pending = originalFetch.apply(this, arguments);
+                        if (!target) return pending;
+                        // Observe a clone, leaving the site's original response and credentials intact.
+                        pending.then(function(response) {
+                            response.clone().text()
+                                .then(body => report(target, response.status, body))
+                                .catch(() => report(target, response.status, ""));
+                        }, function() {
+                            report(target, 0, "");
+                        });
+                        return pending;
+                    };
+                }
+                const originalOpen = XMLHttpRequest.prototype.open;
+                const originalSend = XMLHttpRequest.prototype.send;
+                const requests = new WeakMap();
+                XMLHttpRequest.prototype.open = function(method, url) {
+                    const result = originalOpen.apply(this, arguments);
+                    requests.set(this, matches(url));
+                    return result;
+                };
+                XMLHttpRequest.prototype.send = function() {
+                    const target = requests.get(this);
+                    if (target) {
+                        this.addEventListener("loadend", function() {
+                            let body = "";
+                            try {
+                                if (!this.responseType || this.responseType === "text") {
+                                    body = this.responseText;
+                                } else if (this.responseType === "json" && this.response != null) {
+                                    body = JSON.stringify(this.response);
+                                }
+                            } catch (_) {}
+                            report(target, this.status, body);
+                        }, {once: true});
+                    }
+                    return originalSend.apply(this, arguments);
                 };
             })();
         """.trimIndent()
@@ -294,73 +341,12 @@ internal object ScanMangaReader {
             }
         }
         if (!finished) {
-            throw IllegalStateException(
-                "Scan-Manga : aucune requête de lecture reçue depuis la page du chapitre. " +
-                    "Le site peut avoir changé de lecteur ou exiger une vérification Cloudflare.",
+            throw IOException(
+                lastReaderError.get()
+                    ?: "Scan-Manga : aucune réponse du lecteur reçue. Ouvrez le chapitre dans la WebView pour vérifier son accès.",
             )
         }
         failure.get()?.let { throw it }
-        return call.get() ?: throw IllegalStateException("Le lecteur Scan-Manga n'a pas transmis la requête des pages.")
-    }
-
-    /**
-     * Execute the captured reader request in its own browser origin. A successful
-     * request still produces ordinary native pages; no automatic challenge solve.
-     */
-    suspend fun send(call: LelCall, userAgent: String): String {
-        val target = call.url.toHttpUrl()
-        require(target.scheme == "https" && target.host == "bqj.scan-manga.com")
-        require(Regex("/lel/[0-9]+[.]json").matches(target.encodedPath))
-        val origin = "${target.scheme}://${target.host}"
-        val bridge = "makoffReply" + UUID.randomUUID().toString().replace("-", "")
-        val payload = JSONObject()
-            .put("url", call.url)
-            .put("headers", JSONObject(call.headers))
-            .put("body", call.body)
-            .toString()
-        return runWebView<String>(timeout = 35.seconds) {
-            javaScriptEnabled = true
-            domStorageEnabled = true
-            blockImages = true
-            this.userAgent = userAgent
-            var sent = false
-            jsBridge(bridge) { message ->
-                val result = JSONObject(message)
-                val code = result.optInt("status")
-                val body = result.optString("body")
-                if (code == 200 && body.isNotBlank()) {
-                    resolve(body)
-                } else {
-                    reject(
-                        IOException(
-                            "Scan-Manga : API lecteur HTTP $code" +
-                                if (body.isBlank()) ", réponse vide." else ".",
-                        ),
-                    )
-                }
-            }
-            onReceivedError { request, error ->
-                if (request.isForMainFrame) reject(IOException(error.description.toString()))
-            }
-            onPageFinished { loadedUrl ->
-                if (sent || loadedUrl.toHttpUrlOrNull()?.host != target.host) return@onPageFinished
-                sent = true
-                evaluateJs(
-                    """
-                    (function(call) {
-                        fetch(call.url, {
-                            method: "POST",
-                            headers: {...call.headers, "X-Requested-With": "XMLHttpRequest"},
-                            body: call.body,
-                            credentials: "omit"
-                        }).then(r => r.text().then(body => ({status: r.status, body: body})))
-                          .catch(() => ({status: 0, body: ""}))
-                          .then(reply => window.$bridge.post(JSON.stringify(reply)));
-                    })($payload);
-                    """.trimIndent(),
-                )
-            }
-            loadUrl("$origin/")
-        }
+        return payload.get() ?: throw IOException("Le lecteur Scan-Manga n'a pas transmis les pages.")
     }
 }

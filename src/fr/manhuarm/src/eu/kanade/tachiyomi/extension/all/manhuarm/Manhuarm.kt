@@ -28,9 +28,11 @@ import keiyoushi.source.KeiSource
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.getPreferencesLazy
 import keiyoushi.utils.parseAs
+import keiyoushi.utils.runWebView
 import keiyoushi.utils.toJsonRequestBody
 import keiyoushi.utils.toJsonString
 import keiyoushi.utils.tryParseDate
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -48,6 +50,8 @@ import okhttp3.ResponseBody.Companion.asResponseBody
 import okio.Buffer
 import okio.ByteString.Companion.decodeHex
 import okio.ByteString.Companion.encodeUtf8
+import org.json.JSONObject
+import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.io.IOException
@@ -56,6 +60,7 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -122,8 +127,7 @@ abstract class Manhuarm :
 
     private suspend fun archive(page: Int, sort: String): MangasPage {
         val path = if (page == 1) "/manga/" else "/manga/page/$page/"
-        val document = client.get("$baseUrl$path?sort=$sort").asJsoup()
-        return MangasPage(document.parseMangaList(), document.selectFirst("a.next") != null)
+        return getCatalogue("$baseUrl$path?sort=$sort".toHttpUrl())
     }
 
     // =============================== Search ===============================
@@ -135,8 +139,7 @@ abstract class Manhuarm :
             filters.filterIsInstance<UrlFilter>().forEach { it.addToUrl(this) }
             if (page > 1) addQueryParameter("pg", page.toString())
         }.build()
-        val document = client.get(url).asJsoup()
-        return MangasPage(document.parseMangaList(), document.selectFirst("a.mrm-pager__btn[rel=next]") != null)
+        return getCatalogue(url, search = true)
     }
 
     override fun getFilterList(data: JsonElement?) = getFilters()
@@ -148,12 +151,94 @@ abstract class Manhuarm :
         return client.get(getMangaUrl(manga)).asJsoup().parseDetails().apply { this.url = manga.url }
     }
 
-    private fun Document.parseMangaList(): List<SManga> = select(".mrm-results__grid .mrm-r-item").map { element ->
-        val link = element.selectFirst("a.mrm-r-item__link")!!
-        SManga.create().apply {
-            setUrlWithoutDomain(link.absUrl("href"))
-            title = element.selectFirst(".mrm-r-item__title")?.text() ?: link.attr("title")
-            thumbnail_url = element.selectFirst(".mrm-r-item__art img")?.imageUrl()
+    private fun Document.cataloguePage(): MangasPage {
+        val entries = CatalogueParser.parse(this, baseUrl)
+        return MangasPage(
+            entries.map { entry ->
+                SManga.create().apply {
+                    setUrlWithoutDomain(entry.url)
+                    title = entry.title
+                    thumbnail_url = entry.imageUrl
+                }
+            },
+            CatalogueParser.hasNext(this),
+        )
+    }
+
+    private suspend fun getCatalogue(url: HttpUrl, search: Boolean = false): MangasPage {
+        // Fast path: normal HTTP catalogue, never start a WebView for a valid result.
+        try {
+            val page = client.get(url).asJsoup().cataloguePage()
+            if (page.mangas.isNotEmpty()) return page
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // The browser can receive/render a different document than the HTTP client.
+        }
+
+        // Fallback: parse the rendered document in the same normal site WebView.
+        // No synthetic results, no second network request if the first document is valid.
+        return try {
+            runWebView<MangasPage>(timeout = 22.seconds) {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                blockImages = true
+                customUserAgent.takeIf(String::isNotEmpty)?.let { userAgent = it }
+                var loaded = false
+                var reading = false
+                var lastHtml = ""
+                var emptySeen = 0
+
+                onPageStarted {
+                    loaded = false
+                    lastHtml = ""
+                    emptySeen = 0
+                }
+                onPageFinished {
+                    loaded = true
+                }
+                onReceivedError { request, error ->
+                    if (request.isForMainFrame) reject(IOException(error.description.toString()))
+                }
+                poll(750.milliseconds) {
+                    if (!loaded || reading) return@poll
+                    reading = true
+                    evaluateJs(
+                        """(function() {
+                            return JSON.stringify({
+                                url: location.href,
+                                html: document.documentElement ? document.documentElement.outerHTML : ""
+                            });
+                        })();""",
+                    ) { result ->
+                        reading = false
+                        val snapshot = result.parseAs<String?>() ?: return@evaluateJs
+                        val data = JSONObject(snapshot)
+                        val currentUrl = data.optString("url")
+                        if (!CatalogueParser.isSiteUrl(currentUrl, baseUrl)) return@evaluateJs
+                        val html = data.optString("html")
+                        if (html.isBlank()) return@evaluateJs
+                        if (html == lastHtml && emptySeen == 0) return@evaluateJs
+                        lastHtml = html
+                        val document = Jsoup.parse(html, currentUrl)
+                        val page = document.cataloguePage()
+                        if (page.mangas.isNotEmpty()) {
+                            resolve(page)
+                        } else if (search && CatalogueParser.isExplicitlyEmpty(document)) {
+                            // Wait for two matching checks so a loading placeholder cannot win.
+                            emptySeen++
+                            if (emptySeen >= 2) resolve(MangasPage(emptyList(), false))
+                        } else {
+                            emptySeen = 0
+                        }
+                    }
+                }
+                loadUrl(url.toString())
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw IOException("Manhuarm : catalogue non reçu. Vérifiez le site dans la WebView puis réessayez.", e)
         }
     }
 

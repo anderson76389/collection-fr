@@ -23,7 +23,6 @@ import keiyoushi.utils.applicationContext
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.getPreferencesLazy
 import keiyoushi.utils.parseAs
-import kotlinx.coroutines.runBlocking
 import okhttp3.CookieJar
 import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -398,7 +397,7 @@ abstract class ScanManga :
     private fun fetchPagesFromSiteReader(chapterUrl: String): List<Page> {
         val chapterId = chapterUrl.substringAfterLast('_').substringBefore('.').toIntOrNull()
             ?: throw IllegalStateException("Scan-Manga : identifiant du chapitre introuvable.")
-        val call = try {
+        val payload = try {
             ScanMangaReader.capture(chapterUrl, chapterId, readerUserAgent)
         } catch (e: ScanMangaReader.ChallengeRequired) {
             throw IOException(
@@ -406,9 +405,7 @@ abstract class ScanManga :
                 e,
             )
         }
-        // The API now rejects native POST requests. Let the browser send the reader's
-        // own request from the API origin, and return the normal page URLs to Mihon.
-        val payload = runBlocking { ScanMangaReader.send(call, readerUserAgent) }
+        // Decode the original response returned to the site's chapter reader.
         return dataAPI(payload, chapterId).generateImageUrls().map { (index, url) ->
             Page(index, url = chapterUrl, imageUrl = url)
         }.also { check(it.isNotEmpty()) { "Scan-Manga : aucune page disponible." } }
