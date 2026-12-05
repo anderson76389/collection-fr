@@ -1,9 +1,9 @@
 package eu.kanade.tachiyomi.extension.all.manhuarm.interceptors
 
-import eu.kanade.tachiyomi.extension.all.manhuarm.Dialog
 import eu.kanade.tachiyomi.extension.all.manhuarm.Language
+import eu.kanade.tachiyomi.extension.all.manhuarm.PageFragment
+import eu.kanade.tachiyomi.extension.all.manhuarm.pageFragment
 import eu.kanade.tachiyomi.extension.all.manhuarm.translator.TranslatorEngine
-import keiyoushi.utils.parseAs
 import keiyoushi.utils.toJsonString
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -22,8 +22,8 @@ class TranslationInterceptor(
         val language = settings()
 
         if (language.disableTranslator || language.target == language.origin) return chain.proceed(request)
-        val dialogues = request.url.fragment?.takeIf { it.startsWith("[") }?.parseAs<List<Dialog>>()
-            ?: return chain.proceed(request)
+        val page = request.url.pageFragment() ?: return chain.proceed(request)
+        val dialogues = page.dialogues
         if (dialogues.all { it.textFor(language.target) != null }) return chain.proceed(request)
 
         val engine = translator()
@@ -40,7 +40,7 @@ class TranslationInterceptor(
         }
 
         val newRequest = request.newBuilder()
-            .url(request.url.newBuilder().fragment(translated.toJsonString()).build())
+            .url(request.url.newBuilder().fragment(PageFragment(page.chapter, page.index, translated).toJsonString()).build())
             .build()
 
         return chain.proceed(newRequest)

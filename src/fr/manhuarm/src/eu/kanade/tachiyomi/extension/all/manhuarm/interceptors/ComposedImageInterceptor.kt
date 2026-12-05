@@ -13,7 +13,7 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import eu.kanade.tachiyomi.extension.all.manhuarm.Dialog
 import eu.kanade.tachiyomi.extension.all.manhuarm.Language
-import keiyoushi.utils.parseAs
+import eu.kanade.tachiyomi.extension.all.manhuarm.pageFragment
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Response
@@ -21,6 +21,7 @@ import okhttp3.ResponseBody.Companion.asResponseBody
 import okio.Buffer
 import org.jsoup.Jsoup
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.ceil
 
@@ -34,7 +35,7 @@ class ComposedImageInterceptor(
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
 
-        val dialogues = request.url.fragment?.takeIf { it.startsWith("[") }?.parseAs<List<Dialog>>()
+        val dialogues = request.url.pageFragment()?.dialogues
             ?: return chain.proceed(request)
         val response = chain.proceed(request)
 
@@ -44,7 +45,8 @@ class ComposedImageInterceptor(
 
         val language = settings()
         val options = BitmapFactory.Options().apply { inMutable = true }
-        val bitmap = response.body.byteStream().use { BitmapFactory.decodeStream(it, null, options) }!!
+        val bitmap = response.body.byteStream().use { BitmapFactory.decodeStream(it, null, options) }
+            ?: throw IOException("Image Manhuarm non reconnue.")
         val canvas = Canvas(bitmap)
         val font = selectFontFamily(language)
         val textPaint = createTextPaint(language, font)
@@ -59,7 +61,7 @@ class ComposedImageInterceptor(
             canvas.draw(textPaint, dialogBox, dialog, dialog.x, y)
         }
 
-        val (format, mediaType) = when (request.url.pathSegments.last().substringAfterLast(".").lowercase()) {
+        val (format, mediaType) = when (response.body.contentType()?.subtype) {
             "png" -> Bitmap.CompressFormat.PNG to "image/png"
             "jpeg", "jpg" -> Bitmap.CompressFormat.JPEG to "image/jpeg"
             else -> Bitmap.CompressFormat.WEBP to "image/webp"

@@ -75,7 +75,7 @@ def main():
     download(INDEX_URL, OUT / "index.json")
     index = json.loads((OUT / "index.json").read_text())
     assert index["signingKey"] == SIGNING_KEY
-    candidates = {"manhuarm": "src/fr/manhuarm"}
+    candidates = {slug: "src/fr/" + slug for slug in ("manhuarm", "rimuscans", "scanmanga")}
     extensions = [e for e in index["extensionList"]["extensions"] if e["packageName"].split(".")[-1] in candidates]
     for ext in extensions:
         module = Path(candidates[ext["packageName"].split(".")[-1]])
@@ -131,7 +131,7 @@ def main():
     source_screen()
     ui("initial-sources", screenshot=True)
     results = []
-    priority = {"scanmanga": 0, "dassouscan": 1}
+    priority = {"rimuscans": 0, "manhuarm": 1, "scanmanga": 2}
     extensions.sort(key=lambda e: priority.get(e["packageName"].split(".")[-1], 10))
     selected = os.environ.get("SOURCE_AUDIT_ONLY", "").split(",")
     if selected != [""]:

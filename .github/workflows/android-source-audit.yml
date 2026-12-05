@@ -2,6 +2,10 @@ name: Android source audit
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/android-source-audit.yml'
 
 permissions:
   contents: read
@@ -25,7 +29,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           printf '%s' "$SIGNING_KEY" | base64 --decode > signingkey.jks
-          ./gradlew --no-daemon :src:fr:manhuarm:assembleRelease
+          ./gradlew --no-daemon :src:fr:manhuarm:assembleRelease :src:fr:rimuscans:assembleRelease :src:fr:scanmanga:assembleRelease
       - name: Remove signing key
         if: always()
         run: rm -f signingkey.jks
@@ -36,8 +40,8 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Run published APKs in Mihon
         env:
-          SOURCE_AUDIT_LIMIT: "16"
-          SOURCE_AUDIT_ONLY: "manhuarm"
+          SOURCE_AUDIT_LIMIT: "3"
+          SOURCE_AUDIT_ONLY: "rimuscans,manhuarm,scanmanga"
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 35

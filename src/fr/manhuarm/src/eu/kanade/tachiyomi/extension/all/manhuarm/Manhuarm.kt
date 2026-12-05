@@ -1,8 +1,6 @@
 package eu.kanade.tachiyomi.extension.all.manhuarm
 
-import android.os.SystemClock
 import android.util.LruCache
-import android.webkit.WebResourceResponse
 import android.widget.Toast
 import androidx.preference.EditTextPreference
 import androidx.preference.ListPreference
@@ -30,19 +28,26 @@ import keiyoushi.source.KeiSource
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.getPreferencesLazy
 import keiyoushi.utils.parseAs
-import keiyoushi.utils.runWebView
 import keiyoushi.utils.toJsonRequestBody
 import keiyoushi.utils.toJsonString
 import keiyoushi.utils.tryParseDate
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.CacheControl
 import okhttp3.Headers
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.asResponseBody
+import okio.Buffer
+import okio.ByteString.Companion.decodeHex
+import okio.ByteString.Companion.encodeUtf8
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.io.IOException
@@ -51,9 +56,9 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
-import java.util.UUID
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 @Source
 abstract class Manhuarm :
@@ -65,11 +70,6 @@ abstract class Manhuarm :
     private val preferences by getPreferencesLazy()
 
     private val documents = RecentDocuments()
-
-    private val chapterPages = LruCache<String, CachedPages>(3)
-    private val chapterLocks = LruCache<String, Mutex>(3)
-
-    private class CachedPages(val pages: List<Page>, val fetchedAt: Long)
 
     private val fontSize get() = preferences.getString(FONT_SIZE_PREF, DEFAULT_FONT_SIZE)!!.toInt()
     private val dialogBoxScale get() = preferences.getString(DIALOG_BOX_SCALE_PREF, language.dialogBoxScale.toString())!!.toFloat()
@@ -103,9 +103,10 @@ abstract class Manhuarm :
         .readTimeout(2.minutes)
         .addInterceptor(TranslationInterceptor({ settings }, { translator }))
         .addInterceptor(ComposedImageInterceptor { settings })
+        .addInterceptor(::pageInterceptor)
         .rateLimit(3, 2.seconds) { it.host == BingTranslator.HOST || it.host == GoogleTranslator.HOST }
         // CDN images must not queue behind catalogue, reader and OCR requests.
-        .rateLimit(2) { it.host != "cdn.manhuarmtl.com" }
+        .rateLimit(2) { it.host != "cdn.manhuarmtl.com" && it.host != PAGE_HOST }
 
     override fun Headers.Builder.configureHeaders(): Headers.Builder = apply {
         customUserAgent.takeIf(String::isNotEmpty)?.let { set("User-Agent", it) }
@@ -244,117 +245,96 @@ abstract class Manhuarm :
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
         val chapterUrl = getChapterUrl(chapter)
-        val lock = synchronized(chapterLocks) {
-            chapterLocks.get(chapterUrl) ?: Mutex().also { chapterLocks.put(chapterUrl, it) }
-        }
-        return lock.withLock {
-            val cached = chapterPages.get(chapterUrl)?.takeIf { SystemClock.elapsedRealtime() - it.fetchedAt < 60_000 }
-            val pages = cached?.pages ?: loadChapterPages(chapterUrl).also {
-                // Cache the decoded result, never the reader's single-use credentials.
-                chapterPages.put(chapterUrl, CachedPages(it, SystemClock.elapsedRealtime()))
-            }
-            pages.map { Page(it.index, it.url, it.imageUrl) }
-        }
-    }
-
-    private suspend fun loadChapterPages(chapterUrl: String): List<Page> {
-        // The OCR credentials embedded in the page are single-use
-        val document = client.get(chapterUrl, cacheControl = CacheControl.FORCE_NETWORK).asJsoup()
-        val images = document.select("div.page-break img, img.wp-manga-chapter-img")
-            .mapNotNull { it.imageUrl() }
-            .distinct()
-
-        if (images.isEmpty()) throw IOException("Manhuarm ne renvoie aucune image pour ce chapitre.")
-        val ocrPages = fetchDialogues(document, chapterUrl)
-        if (ocrPages.none { it.dialogues.isNotEmpty() }) {
-            throw IOException("Le texte de ce chapitre est indisponible sur Manhuarm. Ouvrez le chapitre dans la WebView pour vérifier le lecteur.")
-        }
-        val dialogues = ocrPages.associateBy { it.imageUrl.substringBefore('?').substringAfterLast('/') }
+        val session = chapterSession(chapterUrl)
         val language = settings
-
-        val pages = images.mapIndexed { index, imageUrl ->
-            val dialogs = dialogues[imageUrl.substringBefore('?').substringAfterLast('/')]
-                ?.dialogues
-                ?.filter { it.getTextBy(language).isNotBlank() }
-                .orEmpty()
-            if (dialogs.isEmpty()) {
-                Page(index, imageUrl = imageUrl)
-            } else {
-                Page(index, imageUrl = imageUrl.toHttpUrl().newBuilder().fragment(dialogs.toJsonString()).build().toString())
-            }
+        return session.pages.mapIndexed { index, page ->
+            val dialogues = session.dialogues[page.token].orEmpty().filter { it.getTextBy(language).isNotBlank() }
+            // Off the site's host, so a reopen from pageInterceptor never waits behind the page loads it blocks
+            val imageUrl = HttpUrl.Builder()
+                .scheme("https")
+                .host(PAGE_HOST)
+                .fragment(PageFragment(chapterUrl, index, dialogues).toJsonString())
+                .build()
+            Page(index, imageUrl = imageUrl.toString())
         }
-        if (pages.none { it.imageUrl?.toHttpUrl()?.fragment != null }) {
-            throw IOException("Le texte Manhuarm ne correspond pas aux images de ce chapitre. Actualisez le chapitre dans la WebView.")
-        }
-        return pages
     }
 
-    /**
-     * The chapter page embeds the OCR endpoint and its gate credentials in a `_0xvault` array:
-     * `[cid, token, timestamp, nonce, endpoint, ref]`.
-     */
-    private suspend fun fetchDialogues(document: Document, chapterUrl: String): List<PageDto> {
-        val readerDocument = document.clone()
-        val script = readerDocument.select("script").firstOrNull { "function runOcrScript" in it.data() }
-        if (script != null && "_mrmCfg" in script.data()) {
-            val bridge = "ocr" + UUID.randomUUID().toString().replace("-", "")
-            val callback = Regex("""function runOcrScript\s*\(\s*(\w+)\s*\)\s*\{""")
-            val match = callback.find(script.data()) ?: throw IOException("Lecteur de texte Manhuarm non reconnu")
-            val argument = match.groupValues[1]
-            script.html(script.data().replaceRange(match.range, match.value + "window.$bridge.post($argument);return;"))
-            // This reader script is self-contained; WordPress, comments and analytics are not used to decode its text.
-            readerDocument.select("script").filter { it !== script }.forEach { it.remove() }
-            readerDocument.select("iframe, link[rel=stylesheet], link[rel=preload], link[rel=prefetch]").remove()
-            // Let the site's own reader establish its session and decrypt its OCR response.
-            return runWebView<List<PageDto>>(timeout = 60.seconds) {
-                javaScriptEnabled = true
-                domStorageEnabled = true
-                blockImages = true
-                headers["User-Agent"]?.let { userAgent = it }
-                val siteHost = chapterUrl.toHttpUrl().host
-                interceptRequest { request ->
-                    if (request.url.host == siteHost || request.url.host == "challenges.cloudflare.com") {
-                        null
-                    } else {
-                        WebResourceResponse("text/plain", "utf-8", "".byteInputStream())
-                    }
-                }
-                jsBridge(bridge) { result ->
-                    val pages = result.parseAs<List<PageDto>>()
-                    if (pages.isEmpty()) {
-                        reject(IOException("Manhuarm a renvoyé une liste de textes vide"))
-                    } else {
-                        resolve(pages)
-                    }
-                }
-                onReceivedError { request, error ->
-                    if (request.isForMainFrame) reject(IOException(error.description.toString()))
-                }
-                loadData(chapterUrl, readerDocument.outerHtml())
-            }
+    private class ChapterSession(
+        val chapterUrl: String,
+        val keys: ReaderKeys,
+        val pages: List<ManifestEntryDto>,
+        val dialogues: Map<String, List<Dialog>>,
+    ) {
+        private val openedAt = TimeSource.Monotonic.markNow()
+        val isExpired get() = openedAt.elapsedNow() > SESSION_LIFETIME
+
+        fun imageRequest(request: Request, index: Int): Request {
+            val page = pages[index]
+            return request.newBuilder()
+                .url(keys.endpoint)
+                .headers(keys.imageHeaders(request.headers, page))
+                .post(ImageRequestDto("img", page.ticket).toJsonRequestBody())
+                .header("Referer", chapterUrl)
+                .header("Accept", "*/*")
+                .build()
         }
-        val vault = document.select("script").firstNotNullOfOrNull { VAULT_REGEX.find(it.data()) }
-            ?.groupValues?.get(1)
-            ?.parseAs<List<JsonPrimitive>>()
-            ?.map(JsonPrimitive::content)
-            ?.takeIf { it.size > 5 && it[4].contains("fetch-ocr") }
-            ?: return emptyList()
 
-        val ocrHeaders = headers.newBuilder()
-            .set("Referer", chapterUrl)
-            .set("Accept", "*/*")
-            .set("X-Requested-With", "XMLHttpRequest")
-            .set("Cache-Control", "no-cache")
-            .set("X-Gate-Token", vault[1])
-            .set("X-Gate-Timestamp", vault[2])
-            .set("X-Gate-Nonce", vault[3])
-            .build()
+        fun image(response: Response, index: Int): Response {
+            if (!response.isSuccessful) return response
+            val image = keys.decryptImage(response.body.bytes(), pages[index])
+            val type = image.imageType() ?: throw IOException("Image Manhuarm invalide.")
+            return response.newBuilder()
+                .body(image.asResponseBody(type.toMediaType(), image.size))
+                .build()
+        }
+    }
 
+    private val sessionMutex = Mutex()
+    private val chapterSessions = LruCache<String, ChapterSession>(3)
+
+    // Caller holds sessionMutex
+    private suspend fun openChapter(chapterUrl: String): ChapterSession {
+        // The reader's parameters in the page are single-use
+        val document = client.get(chapterUrl, cacheControl = CacheControl.FORCE_NETWORK).asJsoup()
+        val keys = ReaderKeys.from(document)
+        val data = client.post(
+            keys.endpoint,
+            keys.initHeaders(headers).newBuilder().set("Referer", chapterUrl).set("Accept", "*/*").build(),
+            keys.initRequest.toJsonRequestBody(),
+        )
+            .parseAs<SealedDto>()
+            .let(keys::decryptInit)
+        check(data.pages.isNotEmpty()) { "Manhuarm : aucune page disponible." }
+        val offset = keys.boxOffset
+        val session = ChapterSession(
+            chapterUrl = chapterUrl,
+            keys = keys,
+            pages = data.pages.sortedBy { it.index },
+            dialogues = data.ocr.associate { page -> page.token to page.boxes.map { it.toDialog(offset) } },
+        )
+        chapterSessions.put(chapterUrl, session)
+        return session
+    }
+
+    // The chapter's live session for pageInterceptor, reopened when expired or rejected
+    private suspend fun chapterSession(chapterUrl: String, rejected: ChapterSession? = null): ChapterSession = sessionMutex.withLock {
+        chapterSessions[chapterUrl]?.takeIf { it !== rejected && !it.isExpired } ?: openChapter(chapterUrl)
+    }
+
+    // Page image: the page's ticket posted with the chapter's keys, decrypted and unshuffled
+    private fun pageInterceptor(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        if (request.url.host != PAGE_HOST) return chain.proceed(request)
         return try {
-            client.post(vault[4], ocrHeaders, OcrRequestDto(vault[0], vault[5]).toJsonRequestBody())
-                .parseAs<List<PageDto>>()
+            val page = request.url.pageFragment() ?: throw IOException("Page Manhuarm invalide.")
+            val session = runBlocking { chapterSession(page.chapter) }
+            val response = chain.proceed(session.imageRequest(request, page.index))
+            if (response.code != 403) return session.image(response, page.index)
+            response.close()
+            val reopened = runBlocking { chapterSession(page.chapter, rejected = session) }
+            reopened.image(chain.proceed(reopened.imageRequest(request, page.index)), page.index)
         } catch (e: Exception) {
-            throw IOException("Impossible de récupérer le texte Manhuarm : ${e.message}", e)
+            throw e as? IOException ?: IOException(e.message, e)
         }
     }
 
@@ -497,7 +477,9 @@ abstract class Manhuarm :
     }
 
     companion object {
-        private val VAULT_REGEX = Regex("""_0xvault\s*=\s*(\[.*?])""", RegexOption.DOT_MATCHES_ALL)
+        private const val PAGE_HOST = "manhuarm.invalid"
+        private val SESSION_LIFETIME = 14.minutes
+
         private val DATE_FORMAT = DateTimeFormatter.ofPattern("MMMM d, yyyy", Locale.ENGLISH)
 
         // Machine translations are only available for chapters released after 2025-09-09
@@ -516,4 +498,20 @@ abstract class Manhuarm :
         private const val CUSTOM_UA_PREF = "customUserAgentPref"
         private const val DEFAULT_FONT_SIZE = "28"
     }
+}
+
+private val JPEG_MAGIC = "ffd8ff".decodeHex()
+private val PNG_MAGIC = "89504e47".decodeHex()
+private val GIF_MAGIC = "GIF8".encodeUtf8()
+private val RIFF_MAGIC = "RIFF".encodeUtf8()
+private val WEBP_MAGIC = "WEBP".encodeUtf8()
+private val AVIF_MAGIC = "ftypavif".encodeUtf8()
+
+private fun Buffer.imageType(): String? = when {
+    rangeEquals(0, JPEG_MAGIC) -> "image/jpeg"
+    rangeEquals(0, PNG_MAGIC) -> "image/png"
+    rangeEquals(0, GIF_MAGIC) -> "image/gif"
+    rangeEquals(0, RIFF_MAGIC) && rangeEquals(8, WEBP_MAGIC) -> "image/webp"
+    rangeEquals(4, AVIF_MAGIC) -> "image/avif"
+    else -> null
 }
