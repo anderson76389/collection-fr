@@ -104,7 +104,6 @@ internal object ScanMangaReader {
             })();
         """.trimIndent()
 
-
         var lastState = "navigation"
         return try {
             runWebView<String>(timeout = 30.seconds) {

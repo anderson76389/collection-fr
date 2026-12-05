@@ -209,7 +209,7 @@ abstract class Manhuarm :
         }
         return browserDocument(url.toString(), "catalogue") { document ->
             val page = document.cataloguePage()
-            if (page.mangas.isNotEmpty() || search && CatalogueParser.isExplicitlyEmpty(document)) page else null
+            if (page.mangas.isNotEmpty() || (search && CatalogueParser.isExplicitlyEmpty(document))) page else null
         }
     }
 
