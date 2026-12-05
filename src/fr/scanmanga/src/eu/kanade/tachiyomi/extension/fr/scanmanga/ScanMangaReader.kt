@@ -13,11 +13,10 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import keiyoushi.utils.runWebView
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
-import keiyoushi.utils.runWebView
-import kotlin.time.Duration.Companion.seconds
 import java.io.IOException
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.InvocationTargetException
@@ -27,6 +26,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Source-local reader fallback. It captures the site's own /lel/ request rather than
@@ -331,8 +331,12 @@ internal object ScanMangaReader {
                 if (code == 200 && body.isNotBlank()) {
                     resolve(body)
                 } else {
-                    reject(IOException("Scan-Manga : API lecteur HTTP $code" +
-                        if (body.isBlank()) ", réponse vide." else "."))
+                    reject(
+                        IOException(
+                            "Scan-Manga : API lecteur HTTP $code" +
+                                if (body.isBlank()) ", réponse vide." else ".",
+                        ),
+                    )
                 }
             }
             onReceivedError { request, error ->
@@ -359,5 +363,4 @@ internal object ScanMangaReader {
             loadUrl("$origin/")
         }
     }
-
 }

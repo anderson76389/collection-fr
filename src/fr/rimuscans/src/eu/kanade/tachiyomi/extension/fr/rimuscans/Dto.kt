@@ -115,7 +115,7 @@ class NextChapterDto(
     val images: List<ImageDto> = emptyList(),
 ) {
     fun toSChapter(mangaSlug: String) = SChapter.create().apply {
-        val numberString = number.toString().substringBefore(".0")
+        val numberString = number.toString().removeSuffix(".0")
         url = "/read/$mangaSlug/$numberString"
         val cleanTitle = title.trim()
         val base = "Chapitre $numberString"
