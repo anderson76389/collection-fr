@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/full-source-audit.yml'
+      - '.github/scripts/android_source_audit.py'
 
 permissions:
   contents: read
@@ -35,8 +36,8 @@ jobs:
           assert all(re.fullmatch(r"[a-z0-9]+", slug) for slug in slugs)
           ref = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
           assert re.fullmatch(r"[0-9a-f]{40}", ref)
-          batches = [{"batch": i // 5 + 1, "sources": ",".join(slugs[i:i+5])}
-                     for i in range(0, len(slugs), 5)]
+          batches = [{"batch": i // 3 + 1, "sources": ",".join(slugs[i:i+3])}
+                     for i in range(0, len(slugs), 3)]
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               print("index_ref=" + ref, file=out)
               print("batches=" + json.dumps(batches, separators=(",", ":")), file=out)
@@ -57,6 +58,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - name: Verify the audit script syntax
+        run: python3 -m py_compile .github/scripts/android_source_audit.py
       - name: Enable emulator acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -67,7 +70,7 @@ jobs:
           SOURCE_AUDIT_PUBLISHED_ONLY: "1"
           SOURCE_AUDIT_INDEX_REF: ${{ needs.plan.outputs.index_ref }}
           SOURCE_AUDIT_ONLY: ${{ matrix.sources }}
-          SOURCE_AUDIT_LIMIT: "5"
+          SOURCE_AUDIT_LIMIT: "3"
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 35

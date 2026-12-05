@@ -29,7 +29,8 @@ SIGNING_KEY = "2ec986fe48cf05af20c75337668597fc505b2b2c872070bf74667406d58c043a"
 
 def adb(*args, binary=False, check=True, timeout=45):
     return subprocess.run(["adb", *args], check=check, capture_output=True,
-                          text=not binary, timeout=timeout).stdout
+                          text=not binary, encoding=None if binary else "utf-8",
+                          errors=None if binary else "replace", timeout=timeout).stdout
 
 
 def download(url, path):
@@ -39,6 +40,7 @@ def download(url, path):
 
 def ui(label, screenshot=False):
     try:
+        adb("shell", "rm", "-f", "/sdcard/audit.xml")
         adb("shell", "uiautomator", "dump", "/sdcard/audit.xml", timeout=20)
         xml = adb("shell", "cat", "/sdcard/audit.xml")
         root = ET.fromstring(xml)
@@ -91,6 +93,7 @@ def main():
     adb("shell", "input", "keyevent", "82")
     adb("shell", "wm", "size", "1080x1920")
     adb("shell", "wm", "density", "420")
+    adb("shell", "settings", "put", "secure", "immersive_mode_confirmations", "confirmed", check=False)
     download(APP_URL, OUT / "mihon.apk")
     print("INSTALL_APP", adb("install", "-r", str(OUT / "mihon.apk"), timeout=120), flush=True)
     download(INDEX_URL, OUT / "index.json")
@@ -144,6 +147,9 @@ def main():
     preference("boolean", "__APP_STATE_onboarding_complete", "true")
     preference("boolean", "__APP_STATE_donation_campaign_shown", "true")
     preference("boolean", "verbose_logging", "true")
+    # Avoid the system full-screen tutorial masking every reader in this test emulator.
+    preference("boolean", "fullscreen", "false")
+    preference("boolean", "pref_show_page_number_key", "true")
     preference("set", "source_languages", items=["fr", "all"])
     preference("set", "__APP_STATE_trusted_extensions", items=[
         e["packageName"] + ":" + e["versionCode"] + ":" + SIGNING_KEY for e in extensions])
@@ -175,155 +181,239 @@ def main():
         }, indent=2))
     global CAPTURE_IMAGES
     for ext in extensions[:int(os.environ.get("SOURCE_AUDIT_LIMIT", str(len(extensions))))]:
-        CAPTURE_IMAGES = ext.get("contentWarning") == "CONTENT_WARNING_SAFE"
-        checkpoint()
-        (OUT / "logcat.txt").write_text(adb("logcat", "-d", "-v", "threadtime", timeout=30))
         slug = ext["packageName"].split(".")[-1]
-        names = {s["name"] for s in ext["sources"] if s["language"] in ("fr", "all")}
-        source_screen()
-        found = None
-        for step in range(8):
-            state = ui(slug + "-sources-" + str(step))
-            if state is None:
-                break
-            found = next((n for n in state.iter("node") if n.get("text") in names), None)
-            if found is not None:
-                break
-            adb("shell", "input", "swipe", "540", "1550", "540", "550", "500")
-            time.sleep(1)
-        if found is None:
-            results.append({"source": slug, "status": "source_not_visible"})
-            continue
+        CAPTURE_IMAGES = ext.get("contentWarning") == "CONTENT_WARNING_SAFE"
         result = {"source": slug, "version": ext["versionName"], "stages": {},
-                  "checks": {}, "seconds_to_catalogue_result": {}}
+                  "checks": {}, "seconds_to_catalogue_result": {}, "status": "audit_started"}
         results.append(result)
-        def texts(tree):
-            return [n.get("text") for n in tree.iter("node") if n.get("text")] if tree is not None else []
-        def cards(tree):
-            return [n for n in tree.iter("node") if n.get("clickable") == "true"
-                    and n.get("long-clickable") == "true"
-                    and int(re.findall(r"\d+", n.get("bounds"))[1]) > 350
-                    and any(c.get("text") for c in n.iter("node"))] if tree is not None else []
-        def find(tree, text=None, description=None):
-            return next((n for n in tree.iter("node") if
-                        (text is not None and n.get("text") == text) or
-                        (description is not None and n.get("content-desc") == description)), None) if tree is not None else None
-        def catalogue_state(stage, timeout=46):
-            started = time.monotonic()
-            deadline = started + timeout
-            state = None
-            attempt = 0
-            while time.monotonic() < deadline:
-                time.sleep(3)
-                state = ui(slug + "-" + stage + "-poll-" + str(attempt))
-                attempt += 1
-                if cards(state) or find(state, text="Retry") is not None or find(state, text="No results found") is not None:
+        checkpoint()
+        try:
+            (OUT / (slug + "-start-log.txt")).write_text(adb("logcat", "-d", "-v", "threadtime", timeout=30))
+            names = {s["name"] for s in ext["sources"] if s["language"] in ("fr", "all")}
+            source_screen()
+            found = None
+            for step in range(8):
+                state = ui(slug + "-sources-" + str(step))
+                if state is None:
                     break
-            final_state = ui(slug + "-" + stage, screenshot=True)
-            if final_state is not None:
-                state = final_state
-            result["seconds_to_catalogue_result"][stage] = round(time.monotonic() - started, 2)
-            result["checks"][stage] = ("cards_found" if cards(state) else
-                                       "error_or_empty" if find(state, text="Retry") is not None else
-                                       "empty_or_timeout")
-            result["stages"][stage] = texts(state)
-            return state
+                found = next((n for n in state.iter("node") if n.get("text") in names), None)
+                if found is not None:
+                    break
+                adb("shell", "input", "swipe", "540", "1550", "540", "550", "500")
+                time.sleep(1)
+            if found is None:
+                result["status"] = "source_not_visible"
+                continue
+            def texts(tree):
+                return [n.get("text") for n in tree.iter("node") if n.get("text")] if tree is not None else []
+            def cards(tree):
+                return [n for n in tree.iter("node") if n.get("clickable") == "true"
+                        and n.get("long-clickable") == "true"
+                        and int(re.findall(r"\d+", n.get("bounds"))[1]) > 350
+                        and any(c.get("text") for c in n.iter("node"))] if tree is not None else []
+            def find(tree, text=None, description=None):
+                return next((n for n in tree.iter("node") if
+                            (text is not None and n.get("text") == text) or
+                            (description is not None and n.get("content-desc") == description)), None) if tree is not None else None
+            def catalogue_state(stage, timeout=46):
+                started = time.monotonic()
+                deadline = started + timeout
+                state = None
+                attempt = 0
+                while time.monotonic() < deadline:
+                    time.sleep(3)
+                    state = ui(slug + "-" + stage + "-poll-" + str(attempt))
+                    attempt += 1
+                    if cards(state) or find(state, text="Retry") is not None or find(state, text="No results found") is not None:
+                        break
+                final_state = ui(slug + "-" + stage, screenshot=True)
+                if final_state is not None:
+                    state = final_state
+                result["seconds_to_catalogue_result"][stage] = round(time.monotonic() - started, 2)
+                messages = texts(state)
+                error = next((msg for msg in messages if re.search(
+                    r"HTTP [45]\d\d|Cloudflare|Unable to resolve host|No results found|Failed to load|No pages found",
+                    msg, re.I)), None)
+                if cards(state):
+                    result["checks"][stage] = "cards_found"
+                elif error:
+                    result["checks"][stage] = "explicit_error_or_empty"
+                    result.setdefault("stage_errors", {})[stage] = error
+                else:
+                    result["checks"][stage] = "empty_or_timeout"
+                result["stages"][stage] = texts(state)
+                return state
 
-        tap(found)
-        state = catalogue_state("popular")
-        popular_titles = [t for card in cards(state) for t in texts(card)]
-        query = next((word for title in popular_titles for word in re.findall(r"[A-Za-z0-9]{3,24}", title)
-                      if word.lower() not in ("the", "les", "des", "chapter", "chapitre")), "One")
-        if not cards(state):
-            web = find(state, text="Open in WebView")
-            if web is not None:
-                tap(web)
-                time.sleep(25)
-                ui(slug + "-webview", screenshot=True)
-                adb("shell", "input", "keyevent", "4")
-                time.sleep(2)
-                state = ui(slug + "-returned")
-                retry = find(state, text="Retry")
-                if retry is not None:
-                    tap(retry)
-                    state = catalogue_state("retry")
-        latest = find(state, text="Latest")
-        if latest is not None:
-            tap(latest)
-            state = catalogue_state("latest")
-        else:
-            result["checks"]["latest"] = "not_available_in_ui"
-        search = find(state, description="Search")
-        if search is not None:
-            tap(search)
-            adb("shell", "input", "text", query)
-            result["search_query"] = query
-            adb("shell", "input", "keyevent", "66")
-            state = catalogue_state("search")
-        else:
-            result["checks"]["search"] = "not_available_in_ui"
-        candidates = cards(state)
-        if not candidates or slug == "scanmanga":
-            # Search failures must not hide a working popular catalogue.
-            reset = find(state, description="Reset")
-            if reset is not None:
-                tap(reset)
-                time.sleep(2)
-            state = ui(slug + "-search-closed")
-            popular = find(state, text="Popular")
-            if popular is not None:
-                tap(popular)
-                state = catalogue_state("popular-fallback")
-                candidates = cards(state)
-        if not candidates:
-            result["status"] = "no_manga_card_available"
-            continue
-        preferred = candidates[0]
-        result["sample_title"] = texts(preferred)
-        tap(preferred)
-        time.sleep(18)
-        state = ui(slug + "-details", screenshot=True)
-        result["stages"]["details"] = texts(state)
-        result["checks"]["details"] = "opened" if state is not None else "not_verified"
-        result["checks"]["cover_quality"] = "requires_visual_review"
-        start = find(state, text="Start")
-        if start is None:
-            start = find(state, text="Resume")
-        if start is None:
-            for scroll in range(5):
-                start = next((n for n in state.iter("node") if re.match(r"^(?:Chapitre|Ch\.|Chapter)\s*\d", n.get("text", ""))), None) if state is not None else None
+            tap(found)
+            state = catalogue_state("popular")
+            popular_titles = [t for card in cards(state) for t in texts(card)]
+            query = next((word for title in popular_titles for word in re.findall(r"[A-Za-z0-9]{3,24}", title)
+                          if word.lower() not in ("the", "les", "des", "chapter", "chapitre")), "One")
+            if not cards(state):
+                web = find(state, text="Open in WebView")
+                if web is not None:
+                    tap(web)
+                    time.sleep(25)
+                    ui(slug + "-webview", screenshot=True)
+                    adb("shell", "input", "keyevent", "4")
+                    time.sleep(2)
+                    state = ui(slug + "-returned")
+                    retry = find(state, text="Retry")
+                    if retry is not None:
+                        tap(retry)
+                        state = catalogue_state("retry")
+            latest = find(state, text="Latest")
+            if latest is not None:
+                tap(latest)
+                state = catalogue_state("latest")
+            else:
+                result["checks"]["latest"] = "not_available_in_ui"
+            search = find(state, description="Search")
+            if search is not None:
+                tap(search)
+                adb("shell", "input", "text", query)
+                result["search_query"] = query
+                adb("shell", "input", "keyevent", "66")
+                state = catalogue_state("search")
+            else:
+                result["checks"]["search"] = "not_available_in_ui"
+            candidates = cards(state)
+            if not candidates or slug == "scanmanga":
+                # Search failures must not hide a working popular catalogue.
+                reset = find(state, description="Reset")
+                if reset is not None:
+                    tap(reset)
+                    time.sleep(2)
+                state = ui(slug + "-search-closed")
+                popular = find(state, text="Popular")
+                if popular is not None:
+                    tap(popular)
+                    state = catalogue_state("popular-fallback")
+                    candidates = cards(state)
+            if not candidates:
+                result["status"] = "no_manga_card_available"
+                continue
+            def chapter_target(tree):
+                if tree is None:
+                    return None
+                for label in ("Start", "Resume", "Start reading", "Resume reading"):
+                    node = find(tree, text=label)
+                    if node is None:
+                        node = find(tree, description=label)
+                    if node is not None:
+                        return node
+                parents = {child: parent for parent in tree.iter() for child in parent}
+                for node in tree.iter("node"):
+                    text = node.get("text", "")
+                    is_label = re.match(
+                        r"^(?:Chapitre|Ch\.|Chapter|Cap[ií]tulo|Tome|Vol(?:ume)?\.?|[EÉ]pisode|Episode)\s*[\d#]",
+                        text, re.I,
+                    )
+                    is_marker = node.get("content-desc") in ("Unread", "Read")
+                    if not is_label and not is_marker:
+                        continue
+                    target = parents.get(node) if is_marker else node
+                    while target is not None:
+                        if target.get("clickable") == "true" and target.get("long-clickable") == "true":
+                            return target
+                        target = parents.get(target)
+                    if is_label:
+                        return node
+                return None
+
+            # A series with no chapters does not prove that the entire source is broken.
+            attempted_titles = set()
+            start = None
+            for sample in range(3):
+                available = [card for card in candidates if tuple(texts(card)) not in attempted_titles]
+                if not available:
+                    break
+                preferred = available[0]
+                attempted_titles.add(tuple(texts(preferred)))
+                result["sample_title"] = texts(preferred)
+                tap(preferred)
+                time.sleep(18)
+                state = ui(slug + "-details-" + str(sample), screenshot=True)
+                result["stages"]["details"] = texts(state)
+                result["checks"]["details"] = "opened" if state is not None else "not_verified"
+                result["checks"]["cover_quality"] = "requires_visual_review"
+                for scroll in range(5):
+                    start = chapter_target(state)
+                    if start is not None:
+                        break
+                    if any(re.fullmatch(r"0 chapters?", item, re.I) for item in texts(state)):
+                        break
+                    adb("shell", "input", "swipe", "540", "1500", "540", "500", "500")
+                    time.sleep(2)
+                    state = ui(slug + "-chapters-" + str(sample) + "-" + str(scroll))
                 if start is not None:
                     break
-                adb("shell", "input", "swipe", "540", "1500", "540", "500", "500")
-                time.sleep(2)
-                state = ui(slug + "-chapters-" + str(scroll), screenshot=True)
-        if start is None:
-            result["status"] = "no_visible_chapter"
-            continue
-        result["sample_chapter"] = start.get("text")
-        (OUT / (slug + "-before-reader.txt")).write_text(adb("logcat", "-d", "-v", "threadtime", timeout=30))
-        adb("logcat", "-c")
-        tap(start)
-        time.sleep(55)
-        state = ui(slug + "-reader", screenshot=True)
-        result["stages"]["reader"] = texts(state)
-        reader_activity = adb("shell", "dumpsys", "activity", "activities", check=False)
-        resumed = [line for line in reader_activity.splitlines() if "mResumedActivity" in line or "topResumedActivity" in line]
-        result["reader_activity"] = resumed[-3:]
-        reader_logs = adb("logcat", "-d", "-v", "threadtime", timeout=30)
-        (OUT / (slug + "-reader-log.txt")).write_text(reader_logs)
-        reader_error = any("ReaderActivity" in line and ("Exception" in line or "Error" in line)
-                           for line in reader_logs.splitlines())
-        reader_ui_error = any(text in ("Retry", "No pages found") for text in texts(state))
-        result["status"] = ("reader_attempted_requires_visual_review"
-                            if any("ReaderActivity" in line for line in resumed) and not reader_error and not reader_ui_error
-                            else "reader_not_open_or_closed_after_error")
-        result["checks"]["reader"] = result["status"]
-        result["checks"]["page_images"] = "not_visually_verified"
-        print("SOURCE_RESULT", json.dumps(result, ensure_ascii=False), flush=True)
-        adb("shell", "input", "swipe", "540", "1500", "540", "450", "500")
-        time.sleep(5)
-        ui(slug + "-reader-scrolled", screenshot=True)
+                adb("shell", "input", "keyevent", "4")
+                time.sleep(3)
+                state = ui(slug + "-sample-return-" + str(sample))
+                candidates = cards(state)
+            result["sampled_series_count"] = len(attempted_titles)
+            if start is None:
+                result["status"] = "no_visible_chapter"
+                continue
+            result["sample_chapter"] = start.get("text") or start.get("content-desc") or "chapter row"
+            (OUT / (slug + "-before-reader.txt")).write_text(adb("logcat", "-d", "-v", "threadtime", timeout=30))
+            adb("logcat", "-c")
+            tap(start)
+            time.sleep(55)
+            state = ui(slug + "-reader-initial")
+            prompt = find(state, text="Got it")
+            if prompt is not None:
+                tap(prompt)
+                time.sleep(4)
+            state = ui(slug + "-reader", screenshot=True)
+            result["stages"]["reader"] = texts(state)
+            def page_counts(tree):
+                counts = []
+                for item in texts(tree):
+                    match = re.fullmatch(r"\s*(\d+)\s*/\s*(\d+)\s*", item)
+                    if match:
+                        current, total = map(int, match.groups())
+                        if 0 < current <= total:
+                            counts.append([current, total])
+                return counts
+            result["page_counters"] = page_counts(state)
+            reader_activity = adb("shell", "dumpsys", "activity", "activities", check=False)
+            resumed = [line for line in reader_activity.splitlines() if "mResumedActivity" in line or "topResumedActivity" in line]
+            result["reader_activity"] = resumed[-3:]
+            reader_logs = adb("logcat", "-d", "-v", "threadtime", timeout=30)
+            (OUT / (slug + "-reader-log.txt")).write_text(reader_logs)
+            reader_error = any("ReaderActivity" in line and ("Exception" in line or "Error" in line)
+                               for line in reader_logs.splitlines())
+            reader_ui_error = any(text in ("Retry", "No pages found") for text in texts(state))
+            active_reader = any("ReaderActivity" in line for line in resumed)
+            if not active_reader or reader_error or reader_ui_error:
+                result["status"] = "reader_not_open_or_closed_after_error"
+            elif not result["page_counters"]:
+                result["status"] = "reader_open_no_page_counter"
+            else:
+                result["status"] = "page_list_available_requires_visual_review"
+            result["checks"]["reader"] = result["status"]
+            result["checks"]["page_images"] = "not_visually_verified"
+            if active_reader and not reader_error and not reader_ui_error:
+                adb("shell", "input", "swipe", "540", "1500", "540", "450", "500")
+                time.sleep(5)
+                after = ui(slug + "-reader-scrolled", screenshot=True)
+                result["page_counters_after_scroll"] = page_counts(after)
+                result["checks"]["page_position_changed"] = bool(
+                    result["page_counters"] and result["page_counters_after_scroll"]
+                    and result["page_counters"] != result["page_counters_after_scroll"]
+                )
+        except Exception as exc:
+            result["status"] = "audit_infrastructure_error"
+            result["audit_error"] = type(exc).__name__ + ": " + str(exc)[:300]
+        finally:
+            checkpoint()
+            print("SOURCE_RESULT", json.dumps({
+                "source": slug, "status": result["status"],
+                "checks": result["checks"], "page_counters": result.get("page_counters", []),
+            }), flush=True)
+
     checkpoint()
     logs = adb("logcat", "-d", "-v", "threadtime", timeout=30)
     (OUT / "logcat.txt").write_text(logs)
@@ -352,7 +442,7 @@ def main():
             print("DATABASE_AUDIT_ERROR", db.name, str(exc), flush=True)
     (OUT / "database-urls.json").write_text(json.dumps(database_urls, indent=2))
     print("AUDIT_RESULT", json.dumps(results), flush=True)
-    if {r["source"] for r in results} != expected_slugs or any(r.get("status") != "reader_attempted_requires_visual_review" for r in results):
+    if {r["source"] for r in results} != expected_slugs or any(r.get("status") != "page_list_available_requires_visual_review" for r in results):
         raise SystemExit("Runtime audit incomplete: inspect result.json; APK installation is not reader success.")
 
 
