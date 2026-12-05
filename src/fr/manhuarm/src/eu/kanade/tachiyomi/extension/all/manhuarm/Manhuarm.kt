@@ -113,6 +113,8 @@ abstract class Manhuarm :
         .rateLimit(2) { it.host != "cdn.manhuarmtl.com" && it.host != PAGE_HOST }
 
     override fun Headers.Builder.configureHeaders(): Headers.Builder = apply {
+        // Origin is a request-specific header, not a default for browser navigation.
+        removeAll("Origin")
         customUserAgent.takeIf(String::isNotEmpty)?.let { set("User-Agent", it) }
     }
 
@@ -122,6 +124,7 @@ abstract class Manhuarm :
     // Local equivalent of upstream Fetch.DOCUMENT, without changing the shared extension API.
     private fun documentHeaders(): Headers = headers.newBuilder()
         .removeAll("Origin")
+        .removeAll("Referer")
         .set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
         .set("Accept-Language", "fr-FR,fr;q=0.9,en;q=0.8")
         .build()
@@ -184,7 +187,14 @@ abstract class Manhuarm :
         // Fast path: normal HTTP catalogue, never start a WebView for a valid result.
         for (candidate in listOfNotNull(url, alternate).distinct()) {
             try {
-                val page = catalogueClient.get(candidate, documentHeaders(), CacheControl.FORCE_NETWORK).asJsoup().cataloguePage()
+                val response = catalogueClient.get(candidate, documentHeaders(), CacheControl.FORCE_NETWORK, ensureSuccess = false)
+                val page = response.use {
+                    // Do not repeatedly hit a server that has refused the request.
+                    if (it.code == 403) return@use null
+                    if (!it.isSuccessful) return@use MangasPage(emptyList(), false)
+                    it.asJsoup().cataloguePage()
+                }
+                if (page == null) break
                 if (page.mangas.isNotEmpty()) return page
             } catch (e: CancellationException) {
                 throw e
@@ -199,7 +209,7 @@ abstract class Manhuarm :
             runWebView<MangasPage>(timeout = 22.seconds) {
                 javaScriptEnabled = true
                 domStorageEnabled = true
-                blockImages = true
+                blockImages = false
                 customUserAgent.takeIf(String::isNotEmpty)?.let { userAgent = it }
                 var loaded = false
                 var reading = false
@@ -276,7 +286,7 @@ abstract class Manhuarm :
         return runWebView<Document>(timeout = 18.seconds) {
             javaScriptEnabled = true
             domStorageEnabled = true
-            blockImages = true
+            blockImages = false
             customUserAgent.takeIf(String::isNotEmpty)?.let { userAgent = it }
             var loaded = false
             var reading = false
@@ -428,6 +438,7 @@ abstract class Manhuarm :
                 .headers(keys.imageHeaders(request.headers, page))
                 .post(ImageRequestDto("img", page.ticket).toJsonRequestBody())
                 .header("Referer", chapterUrl)
+                .header("Origin", chapterUrl.toHttpUrl().let { "${it.scheme}://${it.host}" })
                 .header("Accept", "*/*")
                 .build()
         }
@@ -455,7 +466,11 @@ abstract class Manhuarm :
         val keys = ReaderKeys.from(document)
         val data = client.post(
             keys.endpoint,
-            keys.initHeaders(headers).newBuilder().set("Referer", chapterUrl).set("Accept", "*/*").build(),
+            keys.initHeaders(headers).newBuilder()
+                .set("Referer", chapterUrl)
+                .set("Origin", chapterUrl.toHttpUrl().let { "${it.scheme}://${it.host}" })
+                .set("Accept", "*/*")
+                .build(),
             keys.initRequest.toJsonRequestBody(),
             ensureSuccess = false,
         ).use { response ->

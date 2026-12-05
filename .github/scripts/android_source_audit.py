@@ -18,7 +18,8 @@ OUT.mkdir(exist_ok=True)
 PACKAGE = "app.mihon"
 ACTIVITY = PACKAGE + "/eu.kanade.tachiyomi.ui.main.MainActivity"
 INDEX_URL = "https://raw.githubusercontent.com/anderson76389/collection-fr/repo/index.json"
-APP_URL = "https://github.com/mihonapp/mihon/releases/download/v0.20.4/mihon-x86_64-v0.20.4.apk"
+APP_VERSION = "0.21.3"
+APP_URL = f"https://github.com/mihonapp/mihon/releases/download/v{APP_VERSION}/mihon-x86_64-v{APP_VERSION}.apk"
 SIGNING_KEY = "2ec986fe48cf05af20c75337668597fc505b2b2c872070bf74667406d58c043a"
 
 
@@ -60,6 +61,22 @@ def source_screen():
     adb("shell", "am", "force-stop", PACKAGE)
     adb("shell", "am", "start", "-n", ACTIVITY, "-a", "eu.kanade.tachiyomi.SHOW_CATALOGUES")
     time.sleep(4)
+    # The update notification must never mask the catalogue being audited.
+    for attempt in range(3):
+        state = ui("navigation-" + str(attempt))
+        if state is None:
+            break
+        nodes = list(state.iter("node"))
+        dismiss = next((n for n in nodes if n.get("text") == "Not now"), None)
+        if dismiss is not None:
+            tap(dismiss)
+            time.sleep(2)
+            continue
+        browse = next((n for n in nodes if n.get("text") == "Browse"), None)
+        if browse is not None and not any(n.get("text") == "Sources" for n in nodes):
+            tap(browse)
+            time.sleep(2)
+        break
 
 
 def main():
@@ -138,7 +155,7 @@ def main():
         extensions = [e for e in extensions if e["packageName"].split(".")[-1] in selected]
     def checkpoint():
         (OUT / "result.json").write_text(json.dumps({
-            "app": "Mihon 0.20.4", "android": 35,
+            "app": "Mihon " + APP_VERSION, "android": 35,
             "chapter_reading_validated": False, "sources": results,
             "note": "Reader screenshots require manual review; this is a sampled audit.",
         }, indent=2))
@@ -282,6 +299,8 @@ def main():
             print("DATABASE_AUDIT_ERROR", db.name, str(exc), flush=True)
     (OUT / "database-urls.json").write_text(json.dumps(database_urls, indent=2))
     print("AUDIT_RESULT", json.dumps(results), flush=True)
+    if not results or any(r.get("status") != "reader_attempted_requires_visual_review" for r in results):
+        raise SystemExit("Runtime audit incomplete: inspect result.json; APK installation is not reader success.")
 
 
 if __name__ == "__main__":

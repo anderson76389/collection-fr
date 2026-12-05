@@ -6,6 +6,9 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/android-source-audit.yml'
+      - '.github/scripts/android_source_audit.py'
+      - 'src/fr/manhuarm/**'
+      - 'src/fr/scanmanga/**'
 
 permissions:
   contents: read
@@ -45,8 +48,8 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Run published APKs in Mihon
         env:
-          SOURCE_AUDIT_LIMIT: "3"
-          SOURCE_AUDIT_ONLY: "rimuscans,manhuarm,scanmanga"
+          SOURCE_AUDIT_LIMIT: "2"
+          SOURCE_AUDIT_ONLY: "manhuarm,scanmanga"
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 35

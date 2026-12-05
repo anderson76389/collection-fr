@@ -39,7 +39,6 @@ import org.jsoup.nodes.Element
 import rx.Observable
 import rx.schedulers.Schedulers
 import java.io.IOException
-import java.net.URI
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -70,16 +69,26 @@ abstract class ScanManga :
         .callTimeout(35, TimeUnit.SECONDS)
         .addInterceptor { chain ->
             val request = chain.request()
-            if (request.url.fragment != "series-cover") {
+            if (!ScanMangaCovers.isReference(request.url) || request.url.topPrivateDomain() != domain) {
                 return@addInterceptor chain.proceed(request)
             }
             val seriesUrl = request.url.newBuilder().fragment(null).build()
-            val cover = chain.proceed(GET(seriesUrl.toString(), headers)).use { response ->
-                if (!response.isSuccessful) throw IOException("Couverture Scan-Manga : HTTP ${response.code}")
-                response.asJsoup().seriesCover()
-                    ?: throw IOException("Couverture introuvable sur la fiche Scan-Manga")
+            val fallback = ScanMangaCovers.fallback(request.url)
+            val cover = try {
+                chain.proceed(GET(seriesUrl.toString(), headers)).use { response ->
+                    if (!response.isSuccessful) null else response.asJsoup().seriesCover()
+                }?.toHttpUrlOrNull()?.takeIf { it.scheme == "https" && it.topPrivateDomain() == domain }?.toString()
+            } catch (_: IOException) {
+                null
             }
-            chain.proceed(request.newBuilder().url(cover).header("Referer", seriesUrl.toString()).build())
+            val selected = cover ?: fallback ?: throw IOException("Couverture originale Scan-Manga indisponible.")
+            val imageRequest = request.newBuilder().url(selected).header("Referer", seriesUrl.toString()).build()
+            val image = chain.proceed(imageRequest)
+            if (!image.isSuccessful && fallback != null && fallback != selected && image.code in listOf(404, 410)) {
+                image.close()
+                return@addInterceptor chain.proceed(imageRequest.newBuilder().url(fallback).build())
+            }
+            image
         }
         .addNetworkInterceptor(stripEmptyXRequestedWith)
         .addInterceptor { chain ->
@@ -130,51 +139,11 @@ abstract class ScanManga :
         .add("accept-language", "fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7")
         .add("X-Requested-With", "")
 
-    private fun bestCover(image: Element?): String? {
-        if (image == null) return null
-        fun resolve(value: String): String? {
-            if (value.isBlank()) return null
-            val url = runCatching { URI(image.baseUri()).resolve(value.trim()) }.getOrNull() ?: return null
-            if (url.host == null || url.scheme !in setOf("https", "http")) return null
-            val path = url.path.orEmpty().lowercase()
-            if ("placeholder" in path || "no-cover" in path || path.endsWith("/loading.gif")) return null
-            return url.toString()
-        }
+    private fun Element.coverUrl(): String? = ScanMangaCovers.bestCover(this)
 
-        val original = sequenceOf("data-full", "data-full-src", "data-large", "data-large-src")
-            .firstNotNullOfOrNull { resolve(image.attr(it)) }
-        val picture = image.parents().firstOrNull { it.tagName() == "picture" }
-        val candidates = (listOf(image) + picture?.select("source").orEmpty())
-            .flatMap { listOf(it.attr("data-srcset"), it.attr("srcset")) }
-            .flatMap { it.split(',') }
-            .mapNotNull { candidate ->
-                val parts = candidate.trim().split(Regex("""\s+"""), limit = 2)
-                val url = resolve(parts.first()) ?: return@mapNotNull null
-                val descriptor = parts.getOrNull(1).orEmpty().trim()
-                val rank = when {
-                    descriptor.endsWith("w") -> descriptor.dropLast(1).toDoubleOrNull() ?: 0.0
-                    descriptor.endsWith("x") -> (descriptor.dropLast(1).toDoubleOrNull() ?: 0.0) * 400
-                    else -> 0.0
-                }
-                url to rank
-            }
-        return original ?: candidates.maxByOrNull { it.second }?.first
-            ?: sequenceOf("data-original", "data-src", "data-lazy-src", "src")
-                .firstNotNullOfOrNull { resolve(image.attr(it)) }
-    }
+    private fun Document.seriesCover(): String? = ScanMangaCovers.detail(this)
 
-    private fun Element.coverUrl(): String? = bestCover(this)
-
-    private fun Document.seriesCover(): String? = bestCover(selectFirst("div.full_img_serie img[itemprop=image], div.full_img_serie img"))
-        ?: select("meta[itemprop=image], meta[property=og:image]")
-            .asSequence()
-            .map { it.absUrl("content") }
-            .firstOrNull { it.toHttpUrlOrNull() != null }
-
-    private fun seriesCoverUrl(url: String): String = url.toHttpUrl().newBuilder()
-        .fragment("series-cover")
-        .build()
-        .toString()
+    private fun seriesCoverUrl(url: String, thumbnail: String? = null): String = ScanMangaCovers.reference(url, thumbnail)
 
     // Popular
     override fun popularMangaRequest(page: Int): Request = GET("$baseUrl/TOP-Manga-Webtoon-47.html", headers)
@@ -189,7 +158,7 @@ abstract class ScanManga :
 
                     title = link.text()
                     setUrlWithoutDomain(link.absUrl("href"))
-                    thumbnail_url = element.selectFirst("img")?.coverUrl() ?: seriesCoverUrl(link.absUrl("href"))
+                    thumbnail_url = seriesCoverUrl(link.absUrl("href"), element.selectFirst("img")?.coverUrl())
                 }
             }
         } else {
@@ -200,7 +169,7 @@ abstract class ScanManga :
 
                     setUrlWithoutDomain(link.absUrl("href"))
                     title = img?.attr("title")?.takeIf { it.isNotEmpty() } ?: link.text()
-                    thumbnail_url = element.selectFirst("img")?.coverUrl() ?: seriesCoverUrl(link.absUrl("href"))
+                    thumbnail_url = seriesCoverUrl(link.absUrl("href"), element.selectFirst("img")?.coverUrl())
                 }
             }
         }
@@ -221,7 +190,7 @@ abstract class ScanManga :
 
                     title = link.text()
                     setUrlWithoutDomain(link.absUrl("href"))
-                    thumbnail_url = element.selectFirst("img")?.coverUrl() ?: seriesCoverUrl(link.absUrl("href"))
+                    thumbnail_url = seriesCoverUrl(link.absUrl("href"), element.selectFirst("img")?.coverUrl())
                 }
             }
         } else {
@@ -231,7 +200,7 @@ abstract class ScanManga :
 
                     title = link.text()
                     setUrlWithoutDomain(link.absUrl("href"))
-                    thumbnail_url = element.selectFirst("img")?.coverUrl() ?: seriesCoverUrl(link.absUrl("href"))
+                    thumbnail_url = seriesCoverUrl(link.absUrl("href"), element.selectFirst("img")?.coverUrl())
                 }
             }
         }
@@ -265,9 +234,9 @@ abstract class ScanManga :
                 SManga.create().apply {
                     title = it.nom_match
                     setUrlWithoutDomain(it.url)
-                    thumbnail_url = it.image.toHttpUrlOrNull()?.toString()
-                        ?: it.image.takeIf { image -> image.isNotBlank() }?.let { image -> "https://static.$domain/img/manga/${image.trimStart('/')}" }
-                        ?: seriesCoverUrl(baseUrl.toHttpUrl().resolve(it.url)!!.toString())
+                    val thumbnail = it.image.toHttpUrlOrNull()?.toString()
+                        ?: it.image.takeIf(String::isNotBlank)?.let { image -> "https://static.$domain/img/manga/${image.trimStart('/')}" }
+                    thumbnail_url = baseUrl.toHttpUrl().resolve(it.url)?.let { url -> seriesCoverUrl(url.toString(), thumbnail) } ?: thumbnail
                 }
             } ?: emptyList(),
             false,

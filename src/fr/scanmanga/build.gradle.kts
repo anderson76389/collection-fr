@@ -1,3 +1,4 @@
+import com.android.build.api.dsl.ApplicationExtension
 import io.github.keiyoushi.gradle.api.ContentWarning
 
 plugins {
@@ -6,7 +7,7 @@ plugins {
 
 keiyoushi {
     name = "Scan-Manga"
-    versionCode = 45
+    versionCode = 46
     contentWarning = ContentWarning.NSFW
     libVersion = "1.4"
 
@@ -15,4 +16,24 @@ keiyoushi {
         id = 2062108502806113139L
         lang = "fr"
     }
+}
+
+extensions.configure<ApplicationExtension> {
+    sourceSets.named("test") {
+        java.directories.clear()
+        java.directories.add("tests")
+        kotlin.directories.clear()
+        kotlin.directories.add("tests")
+    }
+}
+
+dependencies {
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlin.stdlib)
+    testImplementation(libs.jsoup)
+    testImplementation(libs.okhttp.core)
+}
+
+tasks.matching { it.name == "kspDebugUnitTestKotlin" }.configureEach {
+    enabled = false
 }

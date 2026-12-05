@@ -159,6 +159,7 @@ internal object ScanMangaReader {
         val latch = CountDownLatch(1)
         val completed = AtomicBoolean(false)
         val payload = AtomicReference<String?>()
+        val pageState = AtomicReference("navigation non terminée")
         val failure = AtomicReference<Exception?>()
         val viewRef = AtomicReference<WebView?>()
         val main = Handler(Looper.getMainLooper())
@@ -275,7 +276,8 @@ internal object ScanMangaReader {
                 view.settings.javaScriptEnabled = true
                 view.settings.domStorageEnabled = true
                 view.settings.userAgentString = userAgent
-                view.settings.blockNetworkImage = true
+                // Allow normal reader rendering; the site may start its reader after image/layout events.
+                view.settings.blockNetworkImage = false
                 // Keep viewport-triggered reader scripts functional without attaching a visible view.
                 val display = Resources.getSystem().displayMetrics
                 view.layoutParams = ViewGroup.LayoutParams(display.widthPixels, display.heightPixels)
@@ -286,6 +288,13 @@ internal object ScanMangaReader {
                 view.layout(0, 0, display.widthPixels, display.heightPixels)
                 view.addJavascriptInterface(bridge, bridgeName)
                 view.webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        if (url?.toHttpUrlOrNull()?.topPrivateDomain() == domain) {
+                            pageState.set("page chargée, attente du lecteur")
+                            view?.evaluateJavascript(hook, null)
+                        }
+                    }
+
                     override fun onReceivedError(
                         view: WebView?,
                         request: WebResourceRequest?,
@@ -319,11 +328,24 @@ internal object ScanMangaReader {
                             """(function () {
                                 const button = [...document.querySelectorAll('.oui-avertissement-btn')]
                                   .find(b => b.offsetParent !== null);
-                                if (button) button.click();
-                                return !!window._cf_chl_opt;
+                                const status = performance.getEntriesByType('navigation')[0]?.responseStatus || 0;
+                                if (window._cf_chl_opt || document.querySelector('#challenge-form')) return 'challenge';
+                                if (button) return 'warning';
+                                if (status >= 400) return 'http:' + status;
+                                return document.readyState + ':' + (!!window.__collectionFrReaderObserver);
                             })();""",
-                        ) { isChallenge ->
-                            if (isChallenge == "true") fail(ChallengeRequired())
+                        ) { value ->
+                            when (val state = value.trim('"')) {
+                                "challenge" -> fail(ChallengeRequired())
+                                "warning" -> fail(IOException("Scan-Manga : confirmez l'avertissement dans la WebView du chapitre puis réessayez."))
+                                else -> {
+                                    if (state.startsWith("http:")) {
+                                        fail(IOException("Scan-Manga : le chapitre répond HTTP " + state.substringAfter(':')))
+                                    } else {
+                                        pageState.set(state)
+                                    }
+                                }
+                            }
                         }
                         if (!completed.get()) main.postDelayed(this, 700L)
                     }
@@ -351,7 +373,7 @@ internal object ScanMangaReader {
         }
         if (!finished) {
             throw IOException(
-                "Scan-Manga : aucune réponse du lecteur reçue après 25 secondes. Vérifiez le chapitre dans la WebView.",
+                "Scan-Manga : aucune réponse du lecteur après 25 secondes (état : ${pageState.get()}). Vérifiez le chapitre dans la WebView.",
             )
         }
         failure.get()?.let { throw it }
