@@ -74,10 +74,8 @@ internal object CatalogueParser {
         }
     }
 
-    fun hasNext(document: Document): Boolean =
-        document.selectFirst("a[rel=next], a.next, .mrm-pager__btn[rel=next], .pagination a.next") != null
+    fun hasNext(document: Document): Boolean = document.selectFirst("a[rel=next], a.next, .mrm-pager__btn[rel=next], .pagination a.next") != null
 
-    fun isExplicitlyEmpty(document: Document): Boolean =
-        document.select(".mrm-results__empty, .no-results, .not-found, .c-blog__empty, #no-results")
-            .any { emptyText.containsMatchIn(it.text()) }
+    fun isExplicitlyEmpty(document: Document): Boolean = document.select(".mrm-results__empty, .no-results, .not-found, .c-blog__empty, #no-results")
+        .any { emptyText.containsMatchIn(it.text()) }
 }
