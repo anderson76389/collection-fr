@@ -134,6 +134,7 @@ internal object ScanMangaReader {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
+    @Synchronized
     fun capture(chapterUrl: String, chapterId: Int, userAgent: String): String {
         check(Looper.myLooper() != Looper.getMainLooper()) {
             "Le lecteur Scan-Manga ne doit pas bloquer le fil principal Android."

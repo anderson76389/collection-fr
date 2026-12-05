@@ -22,6 +22,7 @@ import keiyoushi.annotation.Source
 import keiyoushi.utils.applicationContext
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.getPreferencesLazy
+import keiyoushi.utils.inflate
 import keiyoushi.utils.parseAs
 import okhttp3.CookieJar
 import okhttp3.Headers
@@ -40,7 +41,6 @@ import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.zip.Inflater
 
 @Source
 abstract class ScanManga :
@@ -277,14 +277,20 @@ abstract class ScanManga :
         val document = response.asJsoup()
         val mobileElements = document.select("div.chapt_m")
         return if (mobileElements.isNotEmpty()) {
-            mobileElements.map { element ->
-                val link = element.selectFirst("td.publimg span.i a")!!
+            mobileElements.mapNotNull { element ->
+                val link = element.selectFirst("td.publimg span.i a[href]") ?: return@mapNotNull null
+                val chapterUrl = link.absUrl("href").toHttpUrlOrNull() ?: return@mapNotNull null
+                if (chapterUrl.topPrivateDomain() != domain || !chapterUrl.encodedPath.startsWith("/lecture-en-ligne/")) return@mapNotNull null
                 val chapterName = link.text()
                 val extraTitle = element.selectFirst("td.publititle")?.text()
 
                 SChapter.create().apply {
                     name = if (!extraTitle.isNullOrEmpty()) "$chapterName - $extraTitle" else chapterName
-                    setChapterUrl(link.absUrl("href"))
+                    setChapterUrl(chapterUrl.toString())
+                }
+            }.also { chapters ->
+                if (chapters.isEmpty() && document.selectFirst("a[href*=/plateforme-]") != null) {
+                    throw IOException("Licencié : chapitres disponibles uniquement chez les éditeurs indiqués sur le site.")
                 }
             }
         } else {
@@ -346,31 +352,22 @@ abstract class ScanManga :
         }
     }
 
-    private val multipleSpaces = Regex("""\s+""")
-
     private fun dataAPI(data: String, idc: Int): UrlPayload {
         val payload = data.trim()
         check(payload.isNotEmpty()) {
             "Scan-Manga : réponse API lecteur vide, impossible de récupérer les pages."
         }
-        if (payload.contains("error")) {
-            error("Received error response from data API: ${multipleSpaces.replace(payload, " ").trim()}")
+        if (payload.startsWith("{") || payload.startsWith("<")) {
+            throw IOException("Scan-Manga : le serveur n'a pas transmis les données du lecteur attendues.")
         }
 
-        // Step 1: Base64 decode the input
-        val compressedBytes = Base64.decode(payload, Base64.NO_WRAP or Base64.NO_PADDING)
-
-        // Step 2: Inflate (zlib decompress)
-        val inflater = Inflater()
-        val outputBuffer = ByteArray(512 * 1024)
-        val decompressedLength = try {
-            inflater.setInput(compressedBytes)
-            inflater.inflate(outputBuffer)
-        } finally {
-            inflater.end()
+        // Use the full zlib stream, as upstream does; a single inflate call can truncate it.
+        val inflated = try {
+            String(Base64.decode(payload, Base64.NO_WRAP or Base64.NO_PADDING).inflate(), Charsets.UTF_8)
+        } catch (e: Exception) {
+            throw IOException("Scan-Manga : réponse du lecteur invalide ou incomplète.", e)
         }
-        check(decompressedLength > 0) { "Scan-Manga : données API lecteur décompressées vides." }
-        val inflated = String(outputBuffer, 0, decompressedLength)
+        check(inflated.isNotEmpty()) { "Scan-Manga : données API lecteur décompressées vides." }
 
         // Step 3: Remove trailing hex string and reverse
         val hexIdc = idc.toString(16)

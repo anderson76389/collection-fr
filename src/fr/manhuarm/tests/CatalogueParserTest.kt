@@ -47,6 +47,22 @@ class CatalogueParserTest {
     }
 
     @Test
+    fun separateCoverAndTitleAreMerged() {
+        val document = Jsoup.parse(
+            """<main><article>
+                <a href="/manga/example/"><img src="/cover.jpg"></a>
+                <h3><a href="/manga/example/">Example title</a></h3>
+                <a href="/manga/example/chapter-1/">Chapter 1</a>
+                </article></main>""",
+            base,
+        )
+        assertEquals(
+            listOf(CatalogueEntry("$base/manga/example/", "Example title", "$base/cover.jpg")),
+            CatalogueParser.parse(document, base),
+        )
+    }
+
+    @Test
     fun blankPageIsNotAConfirmedEmptySearch() {
         assertFalse(CatalogueParser.isExplicitlyEmpty(Jsoup.parse("<main>Loading...</main>", base)))
         assertTrue(CatalogueParser.isExplicitlyEmpty(Jsoup.parse("<main><p class='no-results'>No results found</p></main>", base)))

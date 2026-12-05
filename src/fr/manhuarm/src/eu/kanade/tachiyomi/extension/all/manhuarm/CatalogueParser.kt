@@ -59,18 +59,25 @@ internal object CatalogueParser {
 
         // Support alternate responsive layouts without treating chapters or navigation as manga.
         val root = document.selectFirst("main, [role=main], #content, .mrm-results__grid") ?: document.body()
-        return root.select("a[href]").mapNotNull { link ->
+        val links = root.select("a[href]").mapNotNull { link ->
             if (link.parents().any { it.tagName() in setOf("nav", "header", "footer", "aside") }) {
                 return@mapNotNull null
             }
-            if (link.selectFirst("img, h2, h3, h4") == null &&
-                link.parent()?.selectFirst("img, h2, h3, h4") == null
-            ) {
-                return@mapNotNull null
+            seriesUrl(link, baseUrl)?.let { it to link }
+        }.groupBy({ it.first }, { it.second })
+        // A cover and its title are often separate anchors for the same series.
+        return links.mapNotNull { (url, anchors) ->
+            val cover = anchors.firstNotNullOfOrNull { imageUrl(it.selectFirst("img")) }
+            val heading = anchors.firstNotNullOfOrNull { link ->
+                link.selectFirst("h2, h3, h4")?.text()?.takeIf(String::isNotBlank)
+                    ?: link.parent()?.takeIf { it.tagName() in setOf("h2", "h3", "h4") }?.text()?.takeIf(String::isNotBlank)
             }
-            entry(link, link, baseUrl) ?: link.parent()?.let { entry(link, it, baseUrl) }
-        }.groupBy { it.url }.values.map { alternatives ->
-            alternatives.firstOrNull { it.imageUrl != null } ?: alternatives.first()
+            if (cover == null && heading == null) return@mapNotNull null
+            val title = heading ?: anchors.firstNotNullOfOrNull { link ->
+                sequenceOf(link.attr("title"), link.text(), link.selectFirst("img")?.attr("alt"))
+                    .filterNotNull().map(String::trim).firstOrNull(String::isNotEmpty)
+            } ?: return@mapNotNull null
+            CatalogueEntry(url, title, cover)
         }
     }
 

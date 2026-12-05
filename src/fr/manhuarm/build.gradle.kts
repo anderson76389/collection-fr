@@ -7,7 +7,7 @@ plugins {
 
 keiyoushi {
     name = "Manhuarm"
-    versionCode = 8
+    versionCode = 9
     contentWarning = ContentWarning.MIXED
     libVersion = "1.6"
 

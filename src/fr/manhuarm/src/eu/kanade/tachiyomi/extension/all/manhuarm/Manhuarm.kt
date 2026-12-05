@@ -117,6 +117,15 @@ abstract class Manhuarm :
         customUserAgent.takeIf(String::isNotEmpty)?.let { set("User-Agent", it) }
     }
 
+    // Keep catalogue requests bounded so an unavailable HTTP response does not delay the WebView indefinitely.
+    private val catalogueClient by lazy { client.newBuilder().callTimeout(12.seconds).build() }
+
+    // Local equivalent of upstream Fetch.DOCUMENT, without changing the shared extension API.
+    private fun documentHeaders(): Headers = headers.newBuilder()
+        .set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+        .set("Accept-Language", "fr-FR,fr;q=0.9,en;q=0.8")
+        .build()
+
     // ============================== Popular ===============================
 
     override suspend fun getPopularManga(page: Int): MangasPage = archive(page, "trending")
@@ -127,7 +136,13 @@ abstract class Manhuarm :
 
     private suspend fun archive(page: Int, sort: String): MangasPage {
         val path = if (page == 1) "/manga/" else "/manga/page/$page/"
-        return getCatalogue("$baseUrl$path?sort=$sort".toHttpUrl())
+        val url = "$baseUrl$path?sort=$sort".toHttpUrl()
+        // The site's older archive links use m_orderby instead of sort.
+        val alternate = url.newBuilder()
+            .removeAllQueryParameters("sort")
+            .addQueryParameter("m_orderby", if (sort == "latest") "modified" else sort)
+            .build()
+        return getCatalogue(url, alternate = alternate)
     }
 
     // =============================== Search ===============================
@@ -148,7 +163,7 @@ abstract class Manhuarm :
         if (url.host != baseUrl.toHttpUrl().host) return null
         val slug = url.pathSegments.takeIf { it.size >= 2 && it[0] == "manga" }?.get(1)?.takeIf(String::isNotEmpty) ?: return null
         val manga = SManga.create().apply { this.url = "/manga/$slug/" }
-        return client.get(getMangaUrl(manga)).asJsoup().parseDetails().apply { this.url = manga.url }
+        return client.get(getMangaUrl(manga), documentHeaders()).asJsoup().parseDetails().apply { this.url = manga.url }
     }
 
     private fun Document.cataloguePage(): MangasPage {
@@ -165,15 +180,17 @@ abstract class Manhuarm :
         )
     }
 
-    private suspend fun getCatalogue(url: HttpUrl, search: Boolean = false): MangasPage {
+    private suspend fun getCatalogue(url: HttpUrl, search: Boolean = false, alternate: HttpUrl? = null): MangasPage {
         // Fast path: normal HTTP catalogue, never start a WebView for a valid result.
-        try {
-            val page = client.get(url).asJsoup().cataloguePage()
-            if (page.mangas.isNotEmpty()) return page
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            // The browser can receive/render a different document than the HTTP client.
+        for (candidate in listOfNotNull(url, alternate).distinct()) {
+            try {
+                val page = catalogueClient.get(candidate, documentHeaders(), CacheControl.FORCE_NETWORK).asJsoup().cataloguePage()
+                if (page.mangas.isNotEmpty()) return page
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // A failed catalogue endpoint can still have a valid alternate layout.
+            }
         }
 
         // Fallback: parse the rendered document in the same normal site WebView.
@@ -251,7 +268,7 @@ abstract class Manhuarm :
         fetchChapters: Boolean,
     ): SMangaUpdate {
         if (!fetchDetails && !fetchChapters) return SMangaUpdate(manga, chapters)
-        val document = documents.get(getMangaUrl(manga)) { client.get(getMangaUrl(manga)).asJsoup() }
+        val document = documents.get(getMangaUrl(manga)) { client.get(getMangaUrl(manga), documentHeaders()).asJsoup() }
         val details = if (fetchDetails) document.parseDetails().apply { url = manga.url } else manga
 
         val language = settings
@@ -330,7 +347,8 @@ abstract class Manhuarm :
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
         val chapterUrl = getChapterUrl(chapter)
-        val session = chapterSession(chapterUrl)
+        // Each explicit chapter open starts a fresh reader session, as upstream does.
+        val session = sessionMutex.withLock { openChapter(chapterUrl) }
         val language = settings
         return session.pages.mapIndexed { index, page ->
             val dialogues = session.dialogues[page.token].orEmpty().filter { it.getTextBy(language).isNotBlank() }
@@ -380,7 +398,7 @@ abstract class Manhuarm :
     // Caller holds sessionMutex
     private suspend fun openChapter(chapterUrl: String): ChapterSession {
         // The reader's parameters in the page are single-use
-        val document = client.get(chapterUrl, cacheControl = CacheControl.FORCE_NETWORK).asJsoup()
+        val document = client.get(chapterUrl, documentHeaders(), CacheControl.FORCE_NETWORK).asJsoup()
         val keys = ReaderKeys.from(document)
         val data = client.post(
             keys.endpoint,
@@ -444,7 +462,7 @@ abstract class Manhuarm :
             baseLanguage = "en",
             availableLanguages = setOf("en", "es", "fr", "id", "it", "pt-BR"),
             classLoader = this::class.java.classLoader!!,
-            createMessageFileName = { createDefaultMessageFileName("${name.lowercase()}_$it") },
+            createMessageFileName = { createDefaultMessageFileName("manhuarm_$it") },
         )
 
         // Some libreoffice font sizes
