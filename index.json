@@ -72,27 +72,6 @@
         ]
       },
       {
-        "name": "Manhuarm",
-        "packageName": "eu.kanade.tachiyomi.extension.all.manhuarm",
-        "resources": {
-          "apkUrl": "https://github.com/anderson76389/collection-fr/releases/download/7b3be44/MAKOFF-manhuarm-v1.6.12.apk",
-          "iconUrl": "https://raw.githubusercontent.com/anderson76389/collection-fr/main/assets/source-logos/manhuarm-icon.png?v=47479778152",
-          "jarUrl": "https://github.com/anderson76389/collection-fr/releases/download/7b3be44/MAKOFF-all.manhuarm-v1.6.12.jar"
-        },
-        "extensionLib": "1.6",
-        "versionCode": "106012",
-        "versionName": "1.6.12",
-        "contentWarning": "CONTENT_WARNING_MIXED",
-        "sources": [
-          {
-            "id": "8537659881437820380",
-            "name": "Manhuarm",
-            "language": "fr",
-            "homeUrl": "https://manhuarmtl.com"
-          }
-        ]
-      },
-      {
         "name": "SayManhwa",
         "packageName": "eu.kanade.tachiyomi.extension.all.saymanhwa",
         "resources": {
