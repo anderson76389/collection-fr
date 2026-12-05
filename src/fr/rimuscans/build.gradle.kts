@@ -6,12 +6,13 @@ plugins {
 
 keiyoushi {
     name = "Rimu Scans"
-    versionCode = 37
+    versionCode = 38
     contentWarning = ContentWarning.SAFE
     libVersion = "1.4"
 
     source {
         lang = "fr"
-        baseUrl = "https://rimuscan.fr"
+        baseUrl = "https://rimu-scans.com"
+        id = 203984087587807085L
     }
 }

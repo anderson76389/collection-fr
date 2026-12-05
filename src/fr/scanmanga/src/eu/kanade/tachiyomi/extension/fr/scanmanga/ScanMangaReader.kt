@@ -16,6 +16,9 @@ import android.webkit.WebViewClient
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
+import keiyoushi.utils.runWebView
+import kotlin.time.Duration.Companion.seconds
+import java.io.IOException
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Proxy
@@ -299,4 +302,62 @@ internal object ScanMangaReader {
         failure.get()?.let { throw it }
         return call.get() ?: throw IllegalStateException("Le lecteur Scan-Manga n'a pas transmis la requête des pages.")
     }
+
+    /**
+     * Execute the captured reader request in its own browser origin. A successful
+     * request still produces ordinary native pages; no automatic challenge solve.
+     */
+    suspend fun send(call: LelCall, userAgent: String): String {
+        val target = call.url.toHttpUrl()
+        require(target.scheme == "https" && target.host == "bqj.scan-manga.com")
+        require(Regex("/lel/[0-9]+[.]json").matches(target.encodedPath))
+        val origin = "${target.scheme}://${target.host}"
+        val bridge = "makoffReply" + UUID.randomUUID().toString().replace("-", "")
+        val payload = JSONObject()
+            .put("url", call.url)
+            .put("headers", JSONObject(call.headers))
+            .put("body", call.body)
+            .toString()
+        return runWebView<String>(timeout = 35.seconds) {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            blockImages = true
+            this.userAgent = userAgent
+            var sent = false
+            jsBridge(bridge) { message ->
+                val result = JSONObject(message)
+                val code = result.optInt("status")
+                val body = result.optString("body")
+                if (code == 200 && body.isNotBlank()) {
+                    resolve(body)
+                } else {
+                    reject(IOException("Scan-Manga : API lecteur HTTP $code" +
+                        if (body.isBlank()) ", réponse vide." else "."))
+                }
+            }
+            onReceivedError { request, error ->
+                if (request.isForMainFrame) reject(IOException(error.description.toString()))
+            }
+            onPageFinished { loadedUrl ->
+                if (sent || loadedUrl.toHttpUrlOrNull()?.host != target.host) return@onPageFinished
+                sent = true
+                evaluateJs(
+                    """
+                    (function(call) {
+                        fetch(call.url, {
+                            method: "POST",
+                            headers: {...call.headers, "X-Requested-With": "XMLHttpRequest"},
+                            body: call.body,
+                            credentials: "omit"
+                        }).then(r => r.text().then(body => ({status: r.status, body: body})))
+                          .catch(() => ({status: 0, body: ""}))
+                          .then(reply => window.$bridge.post(JSON.stringify(reply)));
+                    })($payload);
+                    """.trimIndent(),
+                )
+            }
+            loadUrl("$origin/")
+        }
+    }
+
 }

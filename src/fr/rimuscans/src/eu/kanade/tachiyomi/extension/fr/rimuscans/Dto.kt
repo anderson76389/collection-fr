@@ -34,6 +34,19 @@ class SeriesEntryDto(
     }
 }
 
+// The homepage embeds the latest chapter dates, independent of catalogue view counts.
+@Serializable
+class LatestEntryDto(
+    private val slug: String,
+    private val title: String,
+    private val cover: String,
+    private val chapters: List<NextChapterDto>,
+) {
+    val lastRelease get() = chapters.maxOfOrNull { it.releaseDate.orEmpty() }.orEmpty()
+
+    fun toSManga(baseUrl: String) = SeriesEntryDto(slug, title, cover).toSManga(baseUrl)
+}
+
 // ----- /api/admin/genres -----
 
 @Serializable

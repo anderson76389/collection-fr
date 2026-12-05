@@ -36,6 +36,7 @@ import okhttp3.Response
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import rx.Observable
+import kotlinx.coroutines.runBlocking
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -47,8 +48,8 @@ abstract class ScanManga :
     HttpSource(),
     ConfigurableSource {
 
-    private val domain = baseUrl.toHttpUrl().host
-    private val baseSearchUrl = "https://bqj.${domain.removePrefix("www.")}/search/quick.json"
+    private val domain = baseUrl.toHttpUrl().topPrivateDomain()!!
+    private val baseSearchUrl = "https://bqj.$domain/search/quick.json"
 
     override val supportsLatest = true
 
@@ -79,6 +80,14 @@ abstract class ScanManga :
             chain.proceed(request.newBuilder().url(cover).header("Referer", seriesUrl.toString()).build())
         }
         .addNetworkInterceptor(stripEmptyXRequestedWith)
+        .addInterceptor { chain ->
+            val response = chain.proceed(chain.request())
+            if ("/lelsec" in response.request.url.encodedPath) {
+                response.close()
+                throw IOException("Le site a refusé l’image de cette page.")
+            }
+            response
+        }
         .build()
 
     // Reader-page fetches reuse the app client (cache, gzip, DoH, cookie jar, etc.) but strip
@@ -135,7 +144,7 @@ abstract class ScanManga :
         .toString()
 
     // Popular
-    override fun popularMangaRequest(page: Int): Request = GET("$baseUrl/TOP-Manga-Webtoon-45.html", headers)
+    override fun popularMangaRequest(page: Int): Request = GET("$baseUrl/TOP-Manga-Webtoon-47.html", headers)
 
     override fun popularMangaParse(response: Response): MangasPage {
         val document = response.asJsoup()
@@ -147,7 +156,7 @@ abstract class ScanManga :
 
                     title = link.text()
                     setUrlWithoutDomain(link.absUrl("href"))
-                    thumbnail_url = seriesCoverUrl(link.absUrl("href"))
+                    thumbnail_url = element.selectFirst("img")?.coverUrl() ?: seriesCoverUrl(link.absUrl("href"))
                 }
             }
         } else {
@@ -158,7 +167,7 @@ abstract class ScanManga :
 
                     setUrlWithoutDomain(link.absUrl("href"))
                     title = img?.attr("title")?.takeIf { it.isNotEmpty() } ?: link.text()
-                    thumbnail_url = seriesCoverUrl(link.absUrl("href"))
+                    thumbnail_url = element.selectFirst("img")?.coverUrl() ?: seriesCoverUrl(link.absUrl("href"))
                 }
             }
         }
@@ -167,7 +176,7 @@ abstract class ScanManga :
     }
 
     // Latest
-    override fun latestUpdatesRequest(page: Int): Request = GET("$baseUrl/?po", headers)
+    override fun latestUpdatesRequest(page: Int): Request = GET(baseUrl, headers)
 
     override fun latestUpdatesParse(response: Response): MangasPage {
         val document = response.asJsoup()
@@ -179,7 +188,7 @@ abstract class ScanManga :
 
                     title = link.text()
                     setUrlWithoutDomain(link.absUrl("href"))
-                    thumbnail_url = seriesCoverUrl(link.absUrl("href"))
+                    thumbnail_url = element.selectFirst("img")?.coverUrl() ?: seriesCoverUrl(link.absUrl("href"))
                 }
             }
         } else {
@@ -189,7 +198,7 @@ abstract class ScanManga :
 
                     title = link.text()
                     setUrlWithoutDomain(link.absUrl("href"))
-                    thumbnail_url = seriesCoverUrl(link.absUrl("href"))
+                    thumbnail_url = element.selectFirst("img")?.coverUrl() ?: seriesCoverUrl(link.absUrl("href"))
                 }
             }
         }
@@ -202,7 +211,6 @@ abstract class ScanManga :
         val url = baseSearchUrl
             .toHttpUrl().newBuilder()
             .addQueryParameter("term", query)
-            .addQueryParameter("16", null)
             .build()
             .toString()
 
@@ -224,7 +232,9 @@ abstract class ScanManga :
                 SManga.create().apply {
                     title = it.nom_match
                     setUrlWithoutDomain(it.url)
-                    thumbnail_url = seriesCoverUrl(baseUrl.toHttpUrl().resolve(it.url)!!.toString())
+                    thumbnail_url = it.image.toHttpUrlOrNull()?.toString()
+                        ?: it.image.takeIf { image -> image.isNotBlank() }?.let { image -> "https://static.$domain/img/manga/${image.trimStart('/')}" }
+                        ?: seriesCoverUrl(baseUrl.toHttpUrl().resolve(it.url)!!.toString())
                 }
             } ?: emptyList(),
             false,
@@ -300,8 +310,8 @@ abstract class ScanManga :
 
     override fun getChapterUrl(chapter: SChapter): String {
         val url = chapter.url.toHttpUrlOrNull() ?: "$baseUrl${chapter.url}".toHttpUrl()
-        return if (url.host == "m.scan-manga.com") {
-            url.newBuilder().host(domain).build().toString()
+        return if (url.topPrivateDomain() == domain) {
+            url.newBuilder().host(baseUrl.toHttpUrl().host).build().toString()
         } else {
             url.toString()
         }
@@ -376,52 +386,13 @@ abstract class ScanManga :
         return finalJsonStr.parseAs<UrlPayload>()
     }
 
-    override fun fetchPageList(chapter: SChapter): Observable<List<Page>> {
+    override fun fetchPageList(chapter: SChapter): Observable<List<Page>> = Observable.fromCallable {
         val chapterUrl = getChapterUrl(chapter)
         val chapterHost = chapterUrl.toHttpUrl()
-        if (chapterHost.topPrivateDomain() != baseUrl.toHttpUrl().topPrivateDomain()) {
-            return Observable.error(Exception("Ce chapitre est hébergé sur ${chapterHost.host}, en dehors de Scan-Manga."))
+        if (chapterHost.topPrivateDomain() != domain) {
+            throw IOException("Ce chapitre est hébergé sur ${chapterHost.host}, en dehors de Scan-Manga.")
         }
-
-        fun fetch(): Document? = try {
-            readerClient.newCall(GET(chapterUrl, readerHeaders)).execute().use { resp ->
-                resp.asJsoup().takeIf { CHAPTER_INFO_REGEX.containsMatchIn(it.html()) }
-            }
-        } catch (_: Exception) {
-            null
-        }
-
-        var body = fetch()
-        if (body == null) {
-            // A headless warm-up can restore the HTTP session without navigating away
-            // from Mihon's native reader.
-            warmupWebViewSession()
-            body = fetch()
-        }
-        if (body == null) {
-            // Some chapters reject the plain HTTP request even after warm-up. Capture
-            // the site's own reader API request invisibly, then return native Page URLs.
-            // Never launch WebViewActivity or switch Mihon's current activity.
-            return Observable.just(fetchPagesFromSiteReader(chapterUrl))
-        }
-
-        // Keep the established parser for chapters it still handles. The site now computes
-        // sml/sme dynamically on other chapters: capture its actual reader request only then.
-        return try {
-            Observable.just(parsePageList(body))
-        } catch (e: Exception) {
-            val readerFormatChanged = listOf(
-                "Failed to extract sml parameter",
-                "Failed to extract sme parameter",
-                "Failed to find packed reader script",
-                "Failed to match obfuscation pattern",
-                "Scan-Manga : réponse API lecteur vide",
-                "Scan-Manga : données API lecteur décompressées vides",
-                "Scan-Manga : réponse JSON des pages absente ou invalide",
-            ).any { e.message.orEmpty().contains(it) }
-            if (!readerFormatChanged) throw e
-            Observable.just(fetchPagesFromSiteReader(chapterUrl))
-        }
+        fetchPagesFromSiteReader(chapterUrl)
     }
 
     private fun fetchPagesFromSiteReader(chapterUrl: String): List<Page> {
@@ -430,63 +401,17 @@ abstract class ScanManga :
         val call = try {
             ScanMangaReader.capture(chapterUrl, chapterId, readerUserAgent)
         } catch (e: ScanMangaReader.ChallengeRequired) {
-            // A genuine human verification cannot be completed in the background.
-            // Keep Mihon's native reader open; users may resolve it manually via
-            // Mihon's WebView button if the site requires it.
-            throw IllegalStateException(
-                "Scan-Manga exige une vérification Cloudflare. Ouvrez manuellement la WebView depuis la fiche du manga, " +
-                    "validez la vérification, puis réessayez le chapitre dans le lecteur Mihon.",
+            throw IOException(
+                "Scan-Manga exige une vérification Cloudflare. Ouvrez la WebView depuis la fiche, validez la vérification, puis réessayez.",
                 e,
             )
         }
-
-        // The site's own /lel/ fetch cannot finish in Android WebView due
-        // to a cross-origin preflight. Use only its captured request parameters
-        // and send the POST from the app, like the current source reader.
-        // Do not inherit document-navigation headers: they differ from a
-        // browser XHR and can cause an API 500 or an empty response.
-        val requestHeaders = Headers.Builder()
-            .set("User-Agent", readerUserAgent)
-            .set("Accept-Language", "fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7")
-            .set("Accept", "*/*")
-            .set("Origin", "${chapterUrl.toHttpUrl().scheme}://${chapterUrl.toHttpUrl().host}")
-            .set("Referer", "$baseUrl/")
-            // These are reader-API parameters, not browser-navigation headers.
-            // The website has historically required them on /lel/ requests.
-            // Captured script values (when present) must take precedence.
-            .set("Source", chapterUrl)
-            .set("Token", LEL_TOKEN)
-            .set("Sec-Fetch-Site", "same-site")
-            .set("Sec-Fetch-Mode", "cors")
-            .set("Sec-Fetch-Dest", "empty")
-            .apply { call.headers.forEach { (name, value) -> set(name, value) } }
-            .removeAll("Cookie")
-            .build()
-        val contentType = (
-            call.headers.entries.firstOrNull {
-                it.key.equals("Content-Type", ignoreCase = true)
-            }?.value ?: "application/json"
-            ).toMediaType()
-        val readerRequest = POST(
-            url = call.url,
-            headers = requestHeaders,
-            body = call.body.toRequestBody(contentType),
-        )
-        val responseData = readerApiClient.newCall(readerRequest).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw IllegalStateException("Scan-Manga : API lecteur HTTP ${response.code}.")
-            }
-            val responseBody = response.body.string()
-            check(responseBody.isNotBlank()) {
-                val contentType = response.header("Content-Type").orEmpty().ifBlank { "absent" }
-                val length = response.header("Content-Length").orEmpty().ifBlank { "non indiqué" }
-                "Scan-Manga : API lecteur HTTP ${response.code}, réponse vide " +
-                    "(Content-Type : $contentType ; Content-Length : $length). " +
-                    "Le serveur ne fournit aucune donnée de pages pour ce chapitre."
-            }
-            dataAPI(responseBody, chapterId)
-        }
-        return responseData.generateImageUrls().map { (index, url) -> Page(index, imageUrl = url) }
+        // The API now rejects native POST requests. Let the browser send the reader's
+        // own request from the API origin, and return the normal page URLs to Mihon.
+        val payload = runBlocking { ScanMangaReader.send(call, readerUserAgent) }
+        return dataAPI(payload, chapterId).generateImageUrls().map { (index, url) ->
+            Page(index, url = chapterUrl, imageUrl = url)
+        }.also { check(it.isNotEmpty()) { "Scan-Manga : aucune page disponible." } }
     }
 
     private val sessionWarmedUp = AtomicBoolean(false)
@@ -603,8 +528,8 @@ abstract class ScanManga :
             .set("Sec-Fetch-Mode", "cors")
             .set("Sec-Fetch-Dest", "empty")
             .set("Sec-Fetch-Site", "same-site")
-            .set("Origin", baseUrl)
-            .set("Referer", "$baseUrl/")
+            .set("Origin", page.url.toHttpUrlOrNull()?.let { "${it.scheme}://${it.host}" } ?: baseUrl)
+            .set("Referer", page.url.takeIf { it.toHttpUrlOrNull() != null } ?: "$baseUrl/")
             .build()
 
         return GET(page.imageUrl!!, imgHeaders)

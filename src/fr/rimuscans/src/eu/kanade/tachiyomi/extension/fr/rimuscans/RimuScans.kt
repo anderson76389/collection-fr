@@ -19,6 +19,7 @@ import keiyoushi.utils.parseAs
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import okhttp3.Response
 import org.jsoup.nodes.Document
@@ -37,15 +38,22 @@ abstract class RimuScans :
 
     // =============================== Popular ==============================
 
-    override fun popularMangaRequest(page: Int): Request = GET("$baseUrl/api/series?sort=rating&page=$page", headers)
+    override fun popularMangaRequest(page: Int): Request = GET("$baseUrl/api/series?sort=popular&page=$page", headers)
 
     override fun popularMangaParse(response: Response): MangasPage = seriesParse(response)
 
     // =============================== Latest ===============================
 
-    override fun latestUpdatesRequest(page: Int): Request = GET("$baseUrl/api/series?page=$page", headers)
+    override fun latestUpdatesRequest(page: Int): Request = GET(baseUrl, headers)
 
-    override fun latestUpdatesParse(response: Response): MangasPage = seriesParse(response)
+    override fun latestUpdatesParse(response: Response): MangasPage {
+        val entries = response.asJsoup().extractNextJs<List<LatestEntryDto>>()
+        if (!entries.isNullOrEmpty()) {
+            return MangasPage(entries.sortedByDescending { it.lastRelease }.map { it.toSManga(baseUrl) }, false)
+        }
+        // Keep a public catalogue fallback if the homepage layout changes again.
+        return client.newCall(GET("$baseUrl/api/series?page=1", headers)).execute().use(::seriesParse)
+    }
 
     // =============================== Search ===============================
 
@@ -99,7 +107,22 @@ abstract class RimuScans :
     // The site dropped its JSON detail API; details, chapters and pages are now
     // read from the Next.js (App Router) server payload embedded in the pages.
 
-    override fun mangaDetailsRequest(manga: SManga): Request = GET(baseUrl + manga.url, headers)
+    private fun migratedUrl(value: String): String {
+        val target = value.toHttpUrlOrNull() ?: baseUrl.toHttpUrl().resolve(value)
+            ?: throw IllegalArgumentException("Adresse Rimu Scans invalide")
+        val current = baseUrl.toHttpUrl()
+        return if (target.host in setOf("rimuscan.fr", "www.rimuscan.fr", "rimuscans.com", "www.rimuscans.com", "rimu-scans.fr", "www.rimu-scans.fr")) {
+            target.newBuilder().scheme(current.scheme).host(current.host).build().toString()
+        } else {
+            target.toString()
+        }
+    }
+
+    override fun getMangaUrl(manga: SManga): String = migratedUrl(manga.url)
+
+    override fun getChapterUrl(chapter: SChapter): String = migratedUrl(chapter.url)
+
+    override fun mangaDetailsRequest(manga: SManga): Request = GET(getMangaUrl(manga), headers)
 
     override fun mangaDetailsParse(response: Response): SManga {
         val document = response.asJsoup()
@@ -137,7 +160,7 @@ abstract class RimuScans :
 
     // =============================== Pages ================================
 
-    override fun pageListRequest(chapter: SChapter): Request = GET(baseUrl + chapter.url, headers)
+    override fun pageListRequest(chapter: SChapter): Request = GET(getChapterUrl(chapter), headers)
 
     override fun pageListParse(response: Response): List<Page> {
         val chapterNumber = response.request.url.pathSegments.last().toDoubleOrNull()
