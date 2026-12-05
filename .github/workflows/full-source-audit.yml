@@ -1,0 +1,91 @@
+name: Full published source audit
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/full-source-audit.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      index_ref: ${{ steps.batch.outputs.index_ref }}
+      batches: ${{ steps.batch.outputs.batches }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: repo
+          persist-credentials: false
+      - name: Pin published index and partition every source
+        id: batch
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          from pathlib import Path
+          index = json.loads(Path("index.json").read_text())
+          records = index["extensionList"]["extensions"]
+          slugs = sorted(e["packageName"].split(".")[-1] for e in records)
+          assert len(slugs) == len(set(slugs)) == 29
+          assert all(re.fullmatch(r"[a-z0-9]+", slug) for slug in slugs)
+          ref = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          assert re.fullmatch(r"[0-9a-f]{40}", ref)
+          batches = [{"batch": i // 5 + 1, "sources": ",".join(slugs[i:i+5])}
+                     for i in range(0, len(slugs), 5)]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print("index_ref=" + ref, file=out)
+              print("batches=" + json.dumps(batches, separators=(",", ":")), file=out)
+          print("Published catalogue:", ref, json.dumps(batches))
+          PY
+
+  audit:
+    needs: plan
+    name: Audit batch ${{ matrix.batch }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.batches) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Audit published signed APKs without signing secrets
+        env:
+          SOURCE_AUDIT_PUBLISHED_ONLY: "1"
+          SOURCE_AUDIT_INDEX_REF: ${{ needs.plan.outputs.index_ref }}
+          SOURCE_AUDIT_ONLY: ${{ matrix.sources }}
+          SOURCE_AUDIT_LIMIT: "5"
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          ram-size: 3072M
+          disk-size: 6000M
+          disable-animations: true
+          script: python3 .github/scripts/android_source_audit.py
+      - name: Preserve audit evidence even when a source fails
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: published-source-audit-${{ matrix.batch }}
+          path: |
+            android-audit/result.json
+            android-audit/*.xml
+            android-audit/*.txt
+            android-audit/*.png
+          retention-days: 7

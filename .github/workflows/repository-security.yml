@@ -20,4 +20,4 @@ jobs:
       - name: Check tracked files for private credentials and pinned actions
         run: python3 .github/scripts/check_repository_security.py
       - name: Validate maintenance and publication scripts
-        run: python3 -m py_compile .github/scripts/check_repository_security.py .github/scripts/maintain_github_history.py .github/scripts/publish_index.py
+        run: python3 -m py_compile .github/scripts/check_repository_security.py .github/scripts/maintain_github_history.py .github/scripts/publish_index.py .github/scripts/purge_retired_assets.py .github/scripts/android_source_audit.py

@@ -227,3 +227,9 @@ Les extensions facilitent l'accès à des sites externes, mais **n'hébergent pa
 [⬆️ Retour en haut](#-collection-fr)
 
 </div>
+
+### Audit complet des sources publiées
+
+Le workflow **Full published source audit** teste chaque extension du catalogue dans Mihon sur émulateur Android, par petits groupes et sur un index publié fixé au début de l'exécution. Il ne dispose pas des secrets de signature et ne modifie ni le catalogue ni les releases. Les échecs de connexion, les résultats vides, l'absence de chapitre et les erreurs du lecteur sont distingués ; un lecteur ouvert n'est pas une preuve que ses images sont lisibles. Aucun retrait de source n'est automatisé sur la base de cet audit. Les documents datés dans `docs/` restent des observations historiques et non une liste des sources actuelles.
+
+La suppression d'anciennes APK/JAR vise uniquement les noms explicitement autorisés dans `.github/scripts/purge_retired_assets.py`. Les fichiers des 29 extensions conservées, les identifiants de sources, la signature et les fichiers de la sauvegarde de référence sont protégés. Les anciens commits et tags ne sont pas réécrits.

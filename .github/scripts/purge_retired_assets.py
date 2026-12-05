@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Permanently remove only the explicitly retired extension's APK/JAR assets.
+"""Permanently remove only explicitly retired extensions' APK/JAR assets.
 
 Runs after publishing the retained catalogue. Never delete releases, tags, branches,
 or other extensions' assets. Fail closed if live or retained rollback assets are missing.
@@ -8,7 +8,10 @@ import re
 from maintain_github_history import api, paginated, read_index, live_assets, ROLLBACK_INDEX
 
 RETIRED_ASSET = re.compile(
-    r"(?i)^(?:MAKOFF-|tachiyomi-)(?:(?:all|fr)\.)?manhuarm-v\d+(?:\.\d+)+\.(?:apk|jar)$"
+    r"(?i)^(?:MAKOFF-|tachiyomi-)(?:(?:all|fr|en|es)\.)?"
+    r"(?:manhuarm|banana-?scan|epsilon-?scan|soft-?epsilon-?scan|"
+    r"crunchyscan(?:unoriginal)?|harmony-?scans?|japscan|sushiscan(?:fr)?|phenixscans)"
+    r"-v\d+(?:\.\d+)+\.(?:apk|jar)$"
 )
 
 
@@ -26,10 +29,16 @@ def main():
         if RETIRED_ASSET.fullmatch(asset["name"])
     ]
     assert not any(asset["browser_download_url"] in protected for asset in candidates)
+    candidate_ids = {asset["id"] for asset in candidates}
+    retained_ids = {asset["id"] for release in releases for asset in release["assets"]
+                    if asset["id"] not in candidate_ids}
+    assert len(candidate_ids) == len(candidates), "Duplicate asset IDs"
     for asset in candidates:
         api(f"/releases/assets/{asset['id']}", method="DELETE")
         print("REMOVED_RETIRED_ASSET", asset["name"], asset["id"], flush=True)
     refreshed = paginated("/releases")
+    remaining_ids = {asset["id"] for release in refreshed for asset in release["assets"]}
+    assert retained_ids <= remaining_ids, "A retained historical asset disappeared"
     live_assets(read_index(), refreshed)
     live_assets(baseline, refreshed)
     assert not any(RETIRED_ASSET.fullmatch(a["name"]) for r in refreshed for a in r["assets"])

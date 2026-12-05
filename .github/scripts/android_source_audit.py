@@ -17,7 +17,11 @@ OUT = Path("android-audit")
 OUT.mkdir(exist_ok=True)
 PACKAGE = "app.mihon"
 ACTIVITY = PACKAGE + "/eu.kanade.tachiyomi.ui.main.MainActivity"
-INDEX_URL = "https://raw.githubusercontent.com/anderson76389/collection-fr/repo/index.json"
+INDEX_REF = os.environ.get("SOURCE_AUDIT_INDEX_REF", "repo")
+assert INDEX_REF == "repo" or re.fullmatch(r"[a-f0-9]{40}", INDEX_REF), "Invalid pinned index ref"
+INDEX_URL = f"https://raw.githubusercontent.com/anderson76389/collection-fr/{INDEX_REF}/index.json"
+PUBLISHED_ONLY = os.environ.get("SOURCE_AUDIT_PUBLISHED_ONLY") == "1"
+CAPTURE_IMAGES = True
 APP_VERSION = "0.21.3"
 APP_URL = f"https://github.com/mihonapp/mihon/releases/download/v{APP_VERSION}/mihon-x86_64-v{APP_VERSION}.apk"
 SIGNING_KEY = "2ec986fe48cf05af20c75337668597fc505b2b2c872070bf74667406d58c043a"
@@ -46,7 +50,7 @@ def ui(label, screenshot=False):
               "bounds": n.get("bounds"), "class": n.get("class")}
              for n in root.iter("node") if n.get("text") or n.get("content-desc")]
     print("UI_STATE " + json.dumps({"label": label, "nodes": texts}), flush=True)
-    if screenshot:
+    if screenshot and CAPTURE_IMAGES:
         raw = adb("exec-out", "screencap", "-p", binary=True)
         (OUT / (label + ".png")).write_bytes(raw)
     return root
@@ -93,13 +97,21 @@ def main():
     index = json.loads((OUT / "index.json").read_text())
     assert index["signingKey"] == SIGNING_KEY
     candidates = {slug: "src/fr/" + slug for slug in ("rimuscans", "scanmanga")}
-    extensions = [e for e in index["extensionList"]["extensions"] if e["packageName"].split(".")[-1] in candidates]
-    for ext in extensions:
-        module = Path(candidates[ext["packageName"].split(".")[-1]])
-        info = json.loads((module / "build/keiyoushi-source-info.json").read_text())
-        ext["versionCode"] = str(info["versionCode"])
-        ext["versionName"] = str(info["versionName"])
-        ext["resources"]["apkUrl"] = next((module / "build/outputs/apk/release").glob("*.apk")).resolve().as_uri()
+    all_extensions = index["extensionList"]["extensions"]
+    selected = {slug for slug in os.environ.get("SOURCE_AUDIT_ONLY", "").split(",") if slug}
+    if PUBLISHED_ONLY:
+        assert len(all_extensions) == 29, "Unexpected published catalogue count"
+        assert selected, "Published audit requires an explicit batch"
+        extensions = [e for e in all_extensions if e["packageName"].split(".")[-1] in selected]
+        assert len(extensions) == len(selected), "Missing or duplicate selected package"
+    else:
+        extensions = [e for e in all_extensions if e["packageName"].split(".")[-1] in candidates]
+        for ext in extensions:
+            module = Path(candidates[ext["packageName"].split(".")[-1]])
+            info = json.loads((module / "build/keiyoushi-source-info.json").read_text())
+            ext["versionCode"] = str(info["versionCode"])
+            ext["versionName"] = str(info["versionName"])
+            ext["resources"]["apkUrl"] = next((module / "build/outputs/apk/release").glob("*.apk")).resolve().as_uri()
     sdk = Path(os.environ["ANDROID_HOME"])
     signer = sorted((sdk / "build-tools").glob("*/apksigner"))[-1]
     for ext in extensions:
@@ -150,23 +162,27 @@ def main():
     results = []
     priority = {"rimuscans": 0, "scanmanga": 1}
     extensions.sort(key=lambda e: priority.get(e["packageName"].split(".")[-1], 10))
-    selected = os.environ.get("SOURCE_AUDIT_ONLY", "").split(",")
-    if selected != [""]:
+    if selected:
         extensions = [e for e in extensions if e["packageName"].split(".")[-1] in selected]
+    expected_slugs = {e["packageName"].split(".")[-1] for e in extensions}
     def checkpoint():
         (OUT / "result.json").write_text(json.dumps({
             "app": "Mihon " + APP_VERSION, "android": 35,
+            "index_ref": INDEX_REF, "published_only": PUBLISHED_ONLY,
+            "expected_sources": sorted(expected_slugs),
             "chapter_reading_validated": False, "sources": results,
             "note": "Reader screenshots require manual review; this is a sampled audit.",
         }, indent=2))
-    for ext in extensions[:int(os.environ.get("SOURCE_AUDIT_LIMIT", "16"))]:
+    global CAPTURE_IMAGES
+    for ext in extensions[:int(os.environ.get("SOURCE_AUDIT_LIMIT", str(len(extensions))))]:
+        CAPTURE_IMAGES = ext.get("contentWarning") == "CONTENT_WARNING_SAFE"
         checkpoint()
         (OUT / "logcat.txt").write_text(adb("logcat", "-d", "-v", "threadtime", timeout=30))
         slug = ext["packageName"].split(".")[-1]
         names = {s["name"] for s in ext["sources"] if s["language"] in ("fr", "all")}
         source_screen()
         found = None
-        for step in range(5):
+        for step in range(8):
             state = ui(slug + "-sources-" + str(step))
             if state is None:
                 break
@@ -178,10 +194,8 @@ def main():
         if found is None:
             results.append({"source": slug, "status": "source_not_visible"})
             continue
-        tap(found)
-        time.sleep(46)
-        state = ui(slug + "-catalog", screenshot=True)
-        result = {"source": slug, "version": ext["versionName"], "stages": {}}
+        result = {"source": slug, "version": ext["versionName"], "stages": {},
+                  "checks": {}, "seconds_to_catalogue_result": {}}
         results.append(result)
         def texts(tree):
             return [n.get("text") for n in tree.iter("node") if n.get("text")] if tree is not None else []
@@ -194,7 +208,32 @@ def main():
             return next((n for n in tree.iter("node") if
                         (text is not None and n.get("text") == text) or
                         (description is not None and n.get("content-desc") == description)), None) if tree is not None else None
-        result["stages"]["popular"] = texts(state)
+        def catalogue_state(stage, timeout=46):
+            started = time.monotonic()
+            deadline = started + timeout
+            state = None
+            attempt = 0
+            while time.monotonic() < deadline:
+                time.sleep(3)
+                state = ui(slug + "-" + stage + "-poll-" + str(attempt))
+                attempt += 1
+                if cards(state) or find(state, text="Retry") is not None or find(state, text="No results found") is not None:
+                    break
+            final_state = ui(slug + "-" + stage, screenshot=True)
+            if final_state is not None:
+                state = final_state
+            result["seconds_to_catalogue_result"][stage] = round(time.monotonic() - started, 2)
+            result["checks"][stage] = ("cards_found" if cards(state) else
+                                       "error_or_empty" if find(state, text="Retry") is not None else
+                                       "empty_or_timeout")
+            result["stages"][stage] = texts(state)
+            return state
+
+        tap(found)
+        state = catalogue_state("popular")
+        popular_titles = [t for card in cards(state) for t in texts(card)]
+        query = next((word for title in popular_titles for word in re.findall(r"[A-Za-z0-9]{3,24}", title)
+                      if word.lower() not in ("the", "les", "des", "chapter", "chapitre")), "One")
         if not cards(state):
             web = find(state, text="Open in WebView")
             if web is not None:
@@ -207,23 +246,22 @@ def main():
                 retry = find(state, text="Retry")
                 if retry is not None:
                     tap(retry)
-                    time.sleep(15)
-                    state = ui(slug + "-retried", screenshot=True)
-                    result["stages"]["retry"] = texts(state)
+                    state = catalogue_state("retry")
         latest = find(state, text="Latest")
         if latest is not None:
             tap(latest)
-            time.sleep(46)
-            state = ui(slug + "-latest", screenshot=True)
-            result["stages"]["latest"] = texts(state)
+            state = catalogue_state("latest")
+        else:
+            result["checks"]["latest"] = "not_available_in_ui"
         search = find(state, description="Search")
         if search is not None:
             tap(search)
-            adb("shell", "input", "text", "One")
+            adb("shell", "input", "text", query)
+            result["search_query"] = query
             adb("shell", "input", "keyevent", "66")
-            time.sleep(46)
-            state = ui(slug + "-search", screenshot=True)
-            result["stages"]["search"] = texts(state)
+            state = catalogue_state("search")
+        else:
+            result["checks"]["search"] = "not_available_in_ui"
         candidates = cards(state)
         if not candidates or slug == "scanmanga":
             # Search failures must not hide a working popular catalogue.
@@ -235,8 +273,7 @@ def main():
             popular = find(state, text="Popular")
             if popular is not None:
                 tap(popular)
-                time.sleep(46)
-                state = ui(slug + "-popular-fallback", screenshot=True)
+                state = catalogue_state("popular-fallback")
                 candidates = cards(state)
         if not candidates:
             result["status"] = "no_manga_card_available"
@@ -247,6 +284,8 @@ def main():
         time.sleep(18)
         state = ui(slug + "-details", screenshot=True)
         result["stages"]["details"] = texts(state)
+        result["checks"]["details"] = "opened" if state is not None else "not_verified"
+        result["checks"]["cover_quality"] = "requires_visual_review"
         start = find(state, text="Start")
         if start is None:
             start = find(state, text="Resume")
@@ -262,6 +301,8 @@ def main():
             result["status"] = "no_visible_chapter"
             continue
         result["sample_chapter"] = start.get("text")
+        (OUT / (slug + "-before-reader.txt")).write_text(adb("logcat", "-d", "-v", "threadtime", timeout=30))
+        adb("logcat", "-c")
         tap(start)
         time.sleep(55)
         state = ui(slug + "-reader", screenshot=True)
@@ -269,9 +310,17 @@ def main():
         reader_activity = adb("shell", "dumpsys", "activity", "activities", check=False)
         resumed = [line for line in reader_activity.splitlines() if "mResumedActivity" in line or "topResumedActivity" in line]
         result["reader_activity"] = resumed[-3:]
+        reader_logs = adb("logcat", "-d", "-v", "threadtime", timeout=30)
+        (OUT / (slug + "-reader-log.txt")).write_text(reader_logs)
+        reader_error = any("ReaderActivity" in line and ("Exception" in line or "Error" in line)
+                           for line in reader_logs.splitlines())
+        reader_ui_error = any(text in ("Retry", "No pages found") for text in texts(state))
         result["status"] = ("reader_attempted_requires_visual_review"
-                            if any("ReaderActivity" in line for line in resumed)
+                            if any("ReaderActivity" in line for line in resumed) and not reader_error and not reader_ui_error
                             else "reader_not_open_or_closed_after_error")
+        result["checks"]["reader"] = result["status"]
+        result["checks"]["page_images"] = "not_visually_verified"
+        print("SOURCE_RESULT", json.dumps(result, ensure_ascii=False), flush=True)
         adb("shell", "input", "swipe", "540", "1500", "540", "450", "500")
         time.sleep(5)
         ui(slug + "-reader-scrolled", screenshot=True)
@@ -303,7 +352,7 @@ def main():
             print("DATABASE_AUDIT_ERROR", db.name, str(exc), flush=True)
     (OUT / "database-urls.json").write_text(json.dumps(database_urls, indent=2))
     print("AUDIT_RESULT", json.dumps(results), flush=True)
-    if not results or any(r.get("status") != "reader_attempted_requires_visual_review" for r in results):
+    if {r["source"] for r in results} != expected_slugs or any(r.get("status") != "reader_attempted_requires_visual_review" for r in results):
         raise SystemExit("Runtime audit incomplete: inspect result.json; APK installation is not reader success.")
 
 

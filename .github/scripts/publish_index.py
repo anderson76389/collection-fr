@@ -16,7 +16,17 @@ if len(FINGERPRINT) != 64 or any(char not in "0123456789abcdef" for char in FING
     raise ValueError("SIGNING_FINGERPRINT must be a SHA-256 certificate fingerprint")
 RELEASE_TAG = COMMIT_SHA[:7]
 
-RETIRED_PACKAGES = {"eu.kanade.tachiyomi.extension.all.manhuarm", "eu.kanade.tachiyomi.extension.fr.manhuarm"}
+# These packages are permanently excluded, independent of their source directory.
+RETIRED_SLUGS = {
+    "manhuarm", "epsilonscan", "softepsilonscan", "bananascan", "crunchyscan",
+    "crunchyscanunoriginal", "harmonyscan", "harmonyscans", "japscan",
+    "sushiscan", "sushiscanfr", "phenixscans",
+}
+RETIRED_PACKAGES = {
+    f"eu.kanade.tachiyomi.extension.{language}.{slug}"
+    for language in ("all", "fr", "en", "es")
+    for slug in RETIRED_SLUGS
+}
 RETIRED_SOURCE_IDS = {"8537659881437820380"}
 
 EXPECTED_MODULES = {
