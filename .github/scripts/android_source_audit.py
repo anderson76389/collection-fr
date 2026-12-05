@@ -179,7 +179,7 @@ def main():
             results.append({"source": slug, "status": "source_not_visible"})
             continue
         tap(found)
-        time.sleep(12)
+        time.sleep(46)
         state = ui(slug + "-catalog", screenshot=True)
         result = {"source": slug, "version": ext["versionName"], "stages": {}}
         results.append(result)
@@ -213,7 +213,7 @@ def main():
         latest = find(state, text="Latest")
         if latest is not None:
             tap(latest)
-            time.sleep(12)
+            time.sleep(46)
             state = ui(slug + "-latest", screenshot=True)
             result["stages"]["latest"] = texts(state)
         search = find(state, description="Search")
@@ -221,7 +221,7 @@ def main():
             tap(search)
             adb("shell", "input", "text", {"manhuarm": "Past"}.get(slug, "One"))
             adb("shell", "input", "keyevent", "66")
-            time.sleep(12)
+            time.sleep(46)
             state = ui(slug + "-search", screenshot=True)
             result["stages"]["search"] = texts(state)
         candidates = cards(state)
@@ -235,7 +235,7 @@ def main():
             popular = find(state, text="Popular")
             if popular is not None:
                 tap(popular)
-                time.sleep(12)
+                time.sleep(46)
                 state = ui(slug + "-popular-fallback", screenshot=True)
                 candidates = cards(state)
         if not candidates:
@@ -267,7 +267,12 @@ def main():
         time.sleep(55)
         state = ui(slug + "-reader", screenshot=True)
         result["stages"]["reader"] = texts(state)
-        result["status"] = "reader_attempted_requires_visual_review"
+        reader_activity = adb("shell", "dumpsys", "activity", "activities", check=False)
+        resumed = [line for line in reader_activity.splitlines() if "mResumedActivity" in line or "topResumedActivity" in line]
+        result["reader_activity"] = resumed[-3:]
+        result["status"] = ("reader_attempted_requires_visual_review"
+                            if any("ReaderActivity" in line for line in resumed)
+                            else "reader_not_open_or_closed_after_error")
         adb("shell", "input", "swipe", "540", "1500", "540", "450", "500")
         time.sleep(5)
         ui(slug + "-reader-scrolled", screenshot=True)

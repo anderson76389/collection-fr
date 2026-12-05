@@ -119,7 +119,14 @@ abstract class Manhuarm :
     }
 
     // Keep catalogue requests bounded so an unavailable HTTP response does not delay the WebView indefinitely.
-    private val catalogueClient by lazy { client.newBuilder().callTimeout(12.seconds).build() }
+    private val catalogueClient by lazy {
+        client.newBuilder()
+            // Do not invoke Mihon's failing automatic challenge handler for document navigation.
+            // A refused document is handled explicitly by the normal browser path below.
+            .apply { interceptors().removeAll { it.javaClass.simpleName == "CloudflareInterceptor" } }
+            .callTimeout(12.seconds)
+            .build()
+    }
 
     // Local equivalent of upstream Fetch.DOCUMENT, without changing the shared extension API.
     private fun documentHeaders(): Headers = headers.newBuilder()
@@ -184,12 +191,10 @@ abstract class Manhuarm :
     }
 
     private suspend fun getCatalogue(url: HttpUrl, search: Boolean = false, alternate: HttpUrl? = null): MangasPage {
-        // Fast path: normal HTTP catalogue, never start a WebView for a valid result.
         for (candidate in listOfNotNull(url, alternate).distinct()) {
             try {
-                val response = catalogueClient.get(candidate, documentHeaders(), CacheControl.FORCE_NETWORK, ensureSuccess = false)
+                val response = catalogueClient.get(candidate, documentHeaders(), ensureSuccess = false)
                 val page = response.use {
-                    // Do not repeatedly hit a server that has refused the request.
                     if (it.code == 403) return@use null
                     if (!it.isSuccessful) return@use MangasPage(emptyList(), false)
                     it.asJsoup().cataloguePage()
@@ -198,42 +203,41 @@ abstract class Manhuarm :
                 if (page.mangas.isNotEmpty()) return page
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                // A failed catalogue endpoint can still have a valid alternate layout.
+            } catch (_: IOException) {
+                // Use normal browser navigation if the HTTP transport fails.
             }
         }
+        return browserDocument(url.toString(), "catalogue") { document ->
+            val page = document.cataloguePage()
+            if (page.mangas.isNotEmpty() || search && CatalogueParser.isExplicitlyEmpty(document)) page else null
+        }
+    }
 
-        // Fallback: parse the rendered document in the same normal site WebView.
-        // No synthetic results, no second network request if the first document is valid.
+    // Same rendered-document pattern as MangaKawaii, with no site-wide shared changes.
+    private suspend fun <T : Any> browserDocument(url: String, label: String, parse: (Document) -> T?): T {
+        var lastState = "navigation"
         return try {
-            runWebView<MangasPage>(timeout = 22.seconds) {
+            runWebView<T>(timeout = 30.seconds) {
                 javaScriptEnabled = true
                 domStorageEnabled = true
                 blockImages = false
+                useWideViewPort = true
+                loadWithOverviewMode = true
                 customUserAgent.takeIf(String::isNotEmpty)?.let { userAgent = it }
-                var loaded = false
                 var reading = false
                 var lastHtml = ""
-                var emptySeen = 0
-
-                onPageStarted {
-                    loaded = false
-                    lastHtml = ""
-                    emptySeen = 0
-                }
-                onPageFinished {
-                    loaded = true
-                }
+                onPageStarted { lastHtml = "" }
                 onReceivedError { request, error ->
-                    if (request.isForMainFrame) reject(IOException(error.description.toString()))
+                    if (request.isForMainFrame) reject(IOException("Manhuarm : " + error.description))
                 }
                 poll(750.milliseconds) {
-                    if (!loaded || reading) return@poll
+                    if (reading) return@poll
                     reading = true
                     evaluateJs(
                         """(function() {
                             return JSON.stringify({
                                 url: location.href,
+                                ready: document.readyState,
                                 status: performance.getEntriesByType("navigation")[0]?.responseStatus || 0,
                                 html: document.documentElement ? document.documentElement.outerHTML : ""
                             });
@@ -242,79 +246,40 @@ abstract class Manhuarm :
                         reading = false
                         val snapshot = result.parseAs<String?>() ?: return@evaluateJs
                         val data = JSONObject(snapshot)
-                        val currentUrl = data.optString("url")
-                        if (!CatalogueParser.isSiteUrl(currentUrl, baseUrl)) return@evaluateJs
+                        val pageUrl = data.optString("url")
+                        if (!CatalogueParser.isSiteUrl(pageUrl, baseUrl)) return@evaluateJs
                         val html = data.optString("html")
-                        if (html.isBlank()) return@evaluateJs
-                        if (html == lastHtml && emptySeen == 0) return@evaluateJs
+                        lastState = "HTTP " + data.optInt("status") + ", " + data.optString("ready")
+                        if (html.isBlank() || html == lastHtml) return@evaluateJs
                         lastHtml = html
-                        val document = Jsoup.parse(html, currentUrl)
-                        val page = document.cataloguePage()
-                        if (page.mangas.isNotEmpty()) {
-                            resolve(page)
-                        } else if (data.optInt("status") == 403 || document.selectFirst("#challenge-form") != null) {
-                            reject(IOException("Manhuarm : catalogue refusé (HTTP 403). Vérifiez votre accès dans la WebView."))
-                        } else if (search && CatalogueParser.isExplicitlyEmpty(document)) {
-                            // Wait for two matching checks so a loading placeholder cannot win.
-                            emptySeen++
-                            if (emptySeen >= 2) resolve(MangasPage(emptyList(), false))
-                        } else {
-                            emptySeen = 0
+                        val document = Jsoup.parse(html, pageUrl)
+                        if (data.optInt("status") == 403 || document.selectFirst("#challenge-form") != null) {
+                            reject(IOException("Manhuarm : accès au $label refusé (HTTP 403). Vérifiez votre accès dans la WebView."))
+                            return@evaluateJs
                         }
+                        parse(document)?.let { resolve(it) }
                     }
                 }
-                loadUrl(url.toString())
+                loadUrl(url)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            throw IOException(e.message ?: "Manhuarm : catalogue non reçu. Vérifiez le site dans la WebView puis réessayez.", e)
+            throw IOException("Manhuarm : $label indisponible ($lastState). " + e.message.orEmpty(), e)
         }
     }
 
-    // Normal browser navigation for details when the HTTP client cannot read the public page.
     private suspend fun loadSeriesDocument(url: String): Document {
         try {
             val document = catalogueClient.get(url, documentHeaders()).asJsoup()
             if (document.selectFirst("h1.mrm-hero__title") != null) return document
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
-            // The page may be available in the user's browser session.
+        } catch (_: IOException) {
+            // The public details page can be parsed in a normal browser.
         }
-
-        return runWebView<Document>(timeout = 18.seconds) {
-            javaScriptEnabled = true
-            domStorageEnabled = true
-            blockImages = false
-            customUserAgent.takeIf(String::isNotEmpty)?.let { userAgent = it }
-            var loaded = false
-            var reading = false
-            onPageStarted { loaded = false }
-            onPageFinished { loaded = true }
-            onReceivedError { request, error ->
-                if (request.isForMainFrame) reject(IOException("Manhuarm : fiche inaccessible : " + error.description))
-            }
-            poll(750.milliseconds) {
-                if (!loaded || reading) return@poll
-                reading = true
-                evaluateJs(
-                    """JSON.stringify({url:location.href,status:performance.getEntriesByType("navigation")[0]?.responseStatus||0,html:document.documentElement.outerHTML})""",
-                ) { result ->
-                    reading = false
-                    val snapshot = result.parseAs<String?>() ?: return@evaluateJs
-                    val data = JSONObject(snapshot)
-                    val pageUrl = data.optString("url")
-                    if (!CatalogueParser.isSiteUrl(pageUrl, baseUrl)) return@evaluateJs
-                    val document = Jsoup.parse(data.optString("html"), pageUrl)
-                    if (document.selectFirst("h1.mrm-hero__title") != null) {
-                        resolve(document)
-                    } else if (data.optInt("status") == 403 || document.selectFirst("#challenge-form") != null) {
-                        reject(IOException("Manhuarm : fiche refusée (HTTP 403). Vérifiez la connexion dans la WebView."))
-                    }
-                }
-            }
-            loadUrl(url)
+        return browserDocument(url, "fiche") { document ->
+            document.takeIf { it.selectFirst("h1.mrm-hero__title") != null }
         }
     }
 
