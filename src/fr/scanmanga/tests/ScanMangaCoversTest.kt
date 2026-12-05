@@ -38,5 +38,7 @@ class ScanMangaCoversTest {
         assertEquals(thumbnail, ScanMangaCovers.fallback(url))
         assertEquals(series, url.newBuilder().fragment(null).build().toString())
         assertNull(ScanMangaCovers.fallback(ScanMangaCovers.reference(series, "https://other.example/image.jpg").toHttpUrl()))
+        assertNull(ScanMangaCovers.fallback(ScanMangaCovers.reference(series, "https://scan-manga.com.other.example/image.jpg").toHttpUrl()))
+        assertNull(ScanMangaCovers.fallback(ScanMangaCovers.reference(series, "http://static.scan-manga.com/image.jpg").toHttpUrl()))
     }
 }

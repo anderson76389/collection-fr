@@ -8,17 +8,21 @@ import java.net.URI
 
 internal object ScanMangaCovers {
     private const val MARKER = "series-cover-v2"
+    private const val SITE_DOMAIN = "scan-manga.com"
+
+    private fun isSiteUrl(url: HttpUrl): Boolean = url.scheme == "https" &&
+        (url.host == SITE_DOMAIN || url.host.endsWith(".$SITE_DOMAIN"))
 
     fun reference(series: String, thumbnail: String?): String {
         val url = series.toHttpUrlOrNull() ?: return thumbnail ?: series
-        val fallback = thumbnail?.toHttpUrlOrNull()?.takeIf { it.scheme == "https" && it.topPrivateDomain() == url.topPrivateDomain() }
+        val fallback = thumbnail?.toHttpUrlOrNull()?.takeIf { isSiteUrl(url) && isSiteUrl(it) }
         return url.newBuilder().fragment(MARKER + (fallback?.let { "|$it" } ?: "")).build().toString()
     }
 
     fun isReference(url: HttpUrl): Boolean = url.fragment == "series-cover" || url.fragment == MARKER || url.fragment?.startsWith("$MARKER|") == true
 
     fun fallback(url: HttpUrl): String? = url.fragment?.substringAfter('|', "")?.toHttpUrlOrNull()
-        ?.takeIf { it.scheme == "https" && it.topPrivateDomain() == url.topPrivateDomain() }?.toString()
+        ?.takeIf { isSiteUrl(url) && isSiteUrl(it) }?.toString()
 
     // Prefer the actual portrait on the work's detail page, not a cropped list thumbnail.
     fun detail(document: Document): String? {
