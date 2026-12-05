@@ -37,7 +37,9 @@ import okhttp3.Response
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import rx.Observable
+import rx.schedulers.Schedulers
 import java.io.IOException
+import java.net.URI
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -65,6 +67,7 @@ abstract class ScanManga :
     }
 
     override val client = super.client.newBuilder()
+        .callTimeout(35, TimeUnit.SECONDS)
         .addInterceptor { chain ->
             val request = chain.request()
             if (request.url.fragment != "series-cover") {
@@ -127,15 +130,46 @@ abstract class ScanManga :
         .add("accept-language", "fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7")
         .add("X-Requested-With", "")
 
-    private fun Element.coverUrl(): String? = sequenceOf("data-original", "data-src", "src")
-        .map { absUrl(it) }
-        .firstOrNull { it.toHttpUrlOrNull() != null }
+    private fun bestCover(image: Element?): String? {
+        if (image == null) return null
+        fun resolve(value: String): String? {
+            if (value.isBlank()) return null
+            val url = runCatching { URI(image.baseUri()).resolve(value.trim()) }.getOrNull() ?: return null
+            if (url.host == null || url.scheme !in setOf("https", "http")) return null
+            val path = url.path.orEmpty().lowercase()
+            if ("placeholder" in path || "no-cover" in path || path.endsWith("/loading.gif")) return null
+            return url.toString()
+        }
 
-    private fun Document.seriesCover(): String? = select("meta[itemprop=image], meta[property=og:image]")
-        .asSequence()
-        .map { it.absUrl("content") }
-        .firstOrNull { it.toHttpUrlOrNull() != null }
-        ?: selectFirst("div.full_img_serie img[itemprop=image]")?.coverUrl()
+        val original = sequenceOf("data-full", "data-full-src", "data-large", "data-large-src")
+            .firstNotNullOfOrNull { resolve(image.attr(it)) }
+        val picture = image.parents().firstOrNull { it.tagName() == "picture" }
+        val candidates = (listOf(image) + picture?.select("source").orEmpty())
+            .flatMap { listOf(it.attr("data-srcset"), it.attr("srcset")) }
+            .flatMap { it.split(',') }
+            .mapNotNull { candidate ->
+                val parts = candidate.trim().split(Regex("""\s+"""), limit = 2)
+                val url = resolve(parts.first()) ?: return@mapNotNull null
+                val descriptor = parts.getOrNull(1).orEmpty().trim()
+                val rank = when {
+                    descriptor.endsWith("w") -> descriptor.dropLast(1).toDoubleOrNull() ?: 0.0
+                    descriptor.endsWith("x") -> (descriptor.dropLast(1).toDoubleOrNull() ?: 0.0) * 400
+                    else -> 0.0
+                }
+                url to rank
+            }
+        return original ?: candidates.maxByOrNull { it.second }?.first
+            ?: sequenceOf("data-original", "data-src", "data-lazy-src", "src")
+                .firstNotNullOfOrNull { resolve(image.attr(it)) }
+    }
+
+    private fun Element.coverUrl(): String? = bestCover(this)
+
+    private fun Document.seriesCover(): String? = bestCover(selectFirst("div.full_img_serie img[itemprop=image], div.full_img_serie img"))
+        ?: select("meta[itemprop=image], meta[property=og:image]")
+            .asSequence()
+            .map { it.absUrl("content") }
+            .firstOrNull { it.toHttpUrlOrNull() != null }
 
     private fun seriesCoverUrl(url: String): String = url.toHttpUrl().newBuilder()
         .fragment("series-cover")
@@ -389,7 +423,7 @@ abstract class ScanManga :
             throw IOException("Ce chapitre est hébergé sur ${chapterHost.host}, en dehors de Scan-Manga.")
         }
         fetchPagesFromSiteReader(chapterUrl)
-    }
+    }.subscribeOn(Schedulers.io()).timeout(38, TimeUnit.SECONDS)
 
     private fun fetchPagesFromSiteReader(chapterUrl: String): List<Page> {
         val chapterId = chapterUrl.substringAfterLast('_').substringBefore('.').toIntOrNull()

@@ -63,6 +63,26 @@ class CatalogueParserTest {
     }
 
     @Test
+    fun largestAdvertisedCoverWinsOverSmallThumbnail() {
+        val document = Jsoup.parse(
+            """<picture><source srcset="/cover-160.webp 160w, /cover-900.webp 900w">
+                <img data-src="/cover-120.jpg" srcset="/cover-400.jpg 400w" src="/placeholder.gif">
+                </picture>""",
+            base,
+        )
+        assertEquals("$base/cover-900.webp", CatalogueParser.bestCover(document.selectFirst("img")))
+    }
+
+    @Test
+    fun explicitOriginalCoverIsPreferred() {
+        val document = Jsoup.parse(
+            """<img data-full="/original.jpg" srcset="/small.jpg 120w, /medium.jpg 400w" src="/small.jpg">""",
+            base,
+        )
+        assertEquals("$base/original.jpg", CatalogueParser.bestCover(document.selectFirst("img")))
+    }
+
+    @Test
     fun blankPageIsNotAConfirmedEmptySearch() {
         assertFalse(CatalogueParser.isExplicitlyEmpty(Jsoup.parse("<main>Loading...</main>", base)))
         assertTrue(CatalogueParser.isExplicitlyEmpty(Jsoup.parse("<main><p class='no-results'>No results found</p></main>", base)))

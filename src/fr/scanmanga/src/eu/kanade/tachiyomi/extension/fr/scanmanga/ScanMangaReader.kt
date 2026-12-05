@@ -22,6 +22,7 @@ import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Proxy
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -133,9 +134,19 @@ internal object ScanMangaReader {
         )
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
-    @Synchronized
+    private val readerSlot = Semaphore(1)
+
     fun capture(chapterUrl: String, chapterId: Int, userAgent: String): String {
+        if (!readerSlot.tryAcquire(3, TimeUnit.SECONDS)) throw IOException("Scan-Manga : un autre chapitre est en cours de chargement.")
+        return try {
+            captureResponse(chapterUrl, chapterId, userAgent)
+        } finally {
+            readerSlot.release()
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun captureResponse(chapterUrl: String, chapterId: Int, userAgent: String): String {
         check(Looper.myLooper() != Looper.getMainLooper()) {
             "Le lecteur Scan-Manga ne doit pas bloquer le fil principal Android."
         }
@@ -148,7 +159,6 @@ internal object ScanMangaReader {
         val latch = CountDownLatch(1)
         val completed = AtomicBoolean(false)
         val payload = AtomicReference<String?>()
-        val lastReaderError = AtomicReference<String?>()
         val failure = AtomicReference<Exception?>()
         val viewRef = AtomicReference<WebView?>()
         val main = Handler(Looper.getMainLooper())
@@ -175,14 +185,12 @@ internal object ScanMangaReader {
                     val code = data.optInt("status")
                     val body = data.optString("body")
                     if (code != 200 || body.isBlank()) {
-                        lastReaderError.set(
-                            if (code == 0) {
-                                "Scan-Manga : le navigateur n'a pas reçu la réponse du lecteur."
-                            } else {
-                                "Scan-Manga : API lecteur HTTP $code" +
-                                    if (body.isBlank()) ", réponse vide." else "."
-                            },
-                        )
+                        val message = when {
+                            code == 0 -> "Scan-Manga : aucune réponse du lecteur."
+                            body.isBlank() -> "Scan-Manga : API lecteur HTTP $code, réponse vide."
+                            else -> "Scan-Manga : API lecteur HTTP $code."
+                        }
+                        fail(IOException(message))
                         return
                     }
                     if (completed.compareAndSet(false, true)) {
@@ -328,7 +336,7 @@ internal object ScanMangaReader {
         }
 
         val finished = try {
-            latch.await(30, TimeUnit.SECONDS)
+            latch.await(25, TimeUnit.SECONDS)
         } finally {
             completed.set(true)
             main.post {
@@ -343,8 +351,7 @@ internal object ScanMangaReader {
         }
         if (!finished) {
             throw IOException(
-                lastReaderError.get()
-                    ?: "Scan-Manga : aucune réponse du lecteur reçue. Ouvrez le chapitre dans la WebView pour vérifier son accès.",
+                "Scan-Manga : aucune réponse du lecteur reçue après 25 secondes. Vérifiez le chapitre dans la WebView.",
             )
         }
         failure.get()?.let { throw it }

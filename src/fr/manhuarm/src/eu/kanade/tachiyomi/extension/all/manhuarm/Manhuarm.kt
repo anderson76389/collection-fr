@@ -53,7 +53,6 @@ import okio.ByteString.Companion.encodeUtf8
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
-import org.jsoup.nodes.Element
 import java.io.IOException
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
@@ -122,6 +121,7 @@ abstract class Manhuarm :
 
     // Local equivalent of upstream Fetch.DOCUMENT, without changing the shared extension API.
     private fun documentHeaders(): Headers = headers.newBuilder()
+        .removeAll("Origin")
         .set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
         .set("Accept-Language", "fr-FR,fr;q=0.9,en;q=0.8")
         .build()
@@ -163,7 +163,7 @@ abstract class Manhuarm :
         if (url.host != baseUrl.toHttpUrl().host) return null
         val slug = url.pathSegments.takeIf { it.size >= 2 && it[0] == "manga" }?.get(1)?.takeIf(String::isNotEmpty) ?: return null
         val manga = SManga.create().apply { this.url = "/manga/$slug/" }
-        return client.get(getMangaUrl(manga), documentHeaders()).asJsoup().parseDetails().apply { this.url = manga.url }
+        return loadSeriesDocument(getMangaUrl(manga)).parseDetails().apply { this.url = manga.url }
     }
 
     private fun Document.cataloguePage(): MangasPage {
@@ -224,6 +224,7 @@ abstract class Manhuarm :
                         """(function() {
                             return JSON.stringify({
                                 url: location.href,
+                                status: performance.getEntriesByType("navigation")[0]?.responseStatus || 0,
                                 html: document.documentElement ? document.documentElement.outerHTML : ""
                             });
                         })();""",
@@ -241,6 +242,8 @@ abstract class Manhuarm :
                         val page = document.cataloguePage()
                         if (page.mangas.isNotEmpty()) {
                             resolve(page)
+                        } else if (data.optInt("status") == 403 || document.selectFirst("#challenge-form") != null) {
+                            reject(IOException("Manhuarm : catalogue refusé (HTTP 403). Vérifiez votre accès dans la WebView."))
                         } else if (search && CatalogueParser.isExplicitlyEmpty(document)) {
                             // Wait for two matching checks so a loading placeholder cannot win.
                             emptySeen++
@@ -255,7 +258,53 @@ abstract class Manhuarm :
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            throw IOException("Manhuarm : catalogue non reçu. Vérifiez le site dans la WebView puis réessayez.", e)
+            throw IOException(e.message ?: "Manhuarm : catalogue non reçu. Vérifiez le site dans la WebView puis réessayez.", e)
+        }
+    }
+
+    // Normal browser navigation for details when the HTTP client cannot read the public page.
+    private suspend fun loadSeriesDocument(url: String): Document {
+        try {
+            val document = catalogueClient.get(url, documentHeaders()).asJsoup()
+            if (document.selectFirst("h1.mrm-hero__title") != null) return document
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // The page may be available in the user's browser session.
+        }
+
+        return runWebView<Document>(timeout = 18.seconds) {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            blockImages = true
+            customUserAgent.takeIf(String::isNotEmpty)?.let { userAgent = it }
+            var loaded = false
+            var reading = false
+            onPageStarted { loaded = false }
+            onPageFinished { loaded = true }
+            onReceivedError { request, error ->
+                if (request.isForMainFrame) reject(IOException("Manhuarm : fiche inaccessible : " + error.description))
+            }
+            poll(750.milliseconds) {
+                if (!loaded || reading) return@poll
+                reading = true
+                evaluateJs(
+                    """JSON.stringify({url:location.href,status:performance.getEntriesByType("navigation")[0]?.responseStatus||0,html:document.documentElement.outerHTML})""",
+                ) { result ->
+                    reading = false
+                    val snapshot = result.parseAs<String?>() ?: return@evaluateJs
+                    val data = JSONObject(snapshot)
+                    val pageUrl = data.optString("url")
+                    if (!CatalogueParser.isSiteUrl(pageUrl, baseUrl)) return@evaluateJs
+                    val document = Jsoup.parse(data.optString("html"), pageUrl)
+                    if (document.selectFirst("h1.mrm-hero__title") != null) {
+                        resolve(document)
+                    } else if (data.optInt("status") == 403 || document.selectFirst("#challenge-form") != null) {
+                        reject(IOException("Manhuarm : fiche refusée (HTTP 403). Vérifiez la connexion dans la WebView."))
+                    }
+                }
+            }
+            loadUrl(url)
         }
     }
 
@@ -268,7 +317,7 @@ abstract class Manhuarm :
         fetchChapters: Boolean,
     ): SMangaUpdate {
         if (!fetchDetails && !fetchChapters) return SMangaUpdate(manga, chapters)
-        val document = documents.get(getMangaUrl(manga)) { client.get(getMangaUrl(manga), documentHeaders()).asJsoup() }
+        val document = documents.get(getMangaUrl(manga)) { loadSeriesDocument(getMangaUrl(manga)) }
         val details = if (fetchDetails) document.parseDetails().apply { url = manga.url } else manga
 
         val language = settings
@@ -295,7 +344,8 @@ abstract class Manhuarm :
     private fun Document.parseDetails() = SManga.create().apply {
         title = selectFirst("h1.mrm-hero__title")?.text()
             ?: throw IOException("Fiche Manhuarm indisponible. Vérifiez l’accès au site dans la WebView.")
-        thumbnail_url = selectFirst(".mrm-hero__cover img")?.imageUrl()
+        thumbnail_url = CatalogueParser.bestCover(selectFirst(".mrm-hero__cover img, .summary_image img"))
+            ?: selectFirst("meta[property=og:image]")?.absUrl("content")?.takeIf(String::isNotBlank)
         author = select(".author-content a").eachText().joinToString().ifEmpty { null }
         artist = select(".artist-content a").eachText().joinToString().ifEmpty { null }
         genre = buildList {
@@ -398,14 +448,20 @@ abstract class Manhuarm :
     // Caller holds sessionMutex
     private suspend fun openChapter(chapterUrl: String): ChapterSession {
         // The reader's parameters in the page are single-use
-        val document = client.get(chapterUrl, documentHeaders(), CacheControl.FORCE_NETWORK).asJsoup()
+        val document = client.get(chapterUrl, documentHeaders(), CacheControl.FORCE_NETWORK, ensureSuccess = false).use { response ->
+            if (!response.isSuccessful) throw IOException("Manhuarm : ouverture du chapitre refusée (HTTP ${response.code}).")
+            response.asJsoup()
+        }
         val keys = ReaderKeys.from(document)
         val data = client.post(
             keys.endpoint,
             keys.initHeaders(headers).newBuilder().set("Referer", chapterUrl).set("Accept", "*/*").build(),
             keys.initRequest.toJsonRequestBody(),
-        )
-            .parseAs<SealedDto>()
+            ensureSuccess = false,
+        ).use { response ->
+            if (!response.isSuccessful) throw IOException("Manhuarm : initialisation du lecteur refusée (HTTP ${response.code}).")
+            response.parseAs<SealedDto>()
+        }
             .let(keys::decryptInit)
         check(data.pages.isNotEmpty()) { "Manhuarm : aucune page disponible." }
         val offset = keys.boxOffset
@@ -442,16 +498,6 @@ abstract class Manhuarm :
     }
 
     // =============================== Utils ================================
-
-    private fun Element.imageUrl(): String? {
-        val key = listOf("data-src", "data-lazy-src", "src").firstOrNull { attr(it).isNotBlank() } ?: return null
-        val value = attr(key).trim()
-        return when {
-            value.startsWith("data:") -> null
-            value.startsWith("http") -> value
-            else -> absUrl(key)
-        }
-    }
 
     // ============================= Preferences ============================
 
