@@ -92,7 +92,7 @@ def main():
     download(INDEX_URL, OUT / "index.json")
     index = json.loads((OUT / "index.json").read_text())
     assert index["signingKey"] == SIGNING_KEY
-    candidates = {slug: "src/fr/" + slug for slug in ("manhuarm", "rimuscans", "scanmanga")}
+    candidates = {slug: "src/fr/" + slug for slug in ("rimuscans", "scanmanga")}
     extensions = [e for e in index["extensionList"]["extensions"] if e["packageName"].split(".")[-1] in candidates]
     for ext in extensions:
         module = Path(candidates[ext["packageName"].split(".")[-1]])
@@ -148,7 +148,7 @@ def main():
     source_screen()
     ui("initial-sources", screenshot=True)
     results = []
-    priority = {"rimuscans": 0, "manhuarm": 1, "scanmanga": 2}
+    priority = {"rimuscans": 0, "scanmanga": 1}
     extensions.sort(key=lambda e: priority.get(e["packageName"].split(".")[-1], 10))
     selected = os.environ.get("SOURCE_AUDIT_ONLY", "").split(",")
     if selected != [""]:
@@ -219,7 +219,7 @@ def main():
         search = find(state, description="Search")
         if search is not None:
             tap(search)
-            adb("shell", "input", "text", {"manhuarm": "Past"}.get(slug, "One"))
+            adb("shell", "input", "text", "One")
             adb("shell", "input", "keyevent", "66")
             time.sleep(46)
             state = ui(slug + "-search", screenshot=True)
@@ -241,8 +241,7 @@ def main():
         if not candidates:
             result["status"] = "no_manga_card_available"
             continue
-        wanted = {"manhuarm": "Past Life Returner"}.get(slug, "")
-        preferred = next((c for c in candidates if any(wanted.casefold() in t.casefold() for t in texts(c))), candidates[0])
+        preferred = candidates[0]
         result["sample_title"] = texts(preferred)
         tap(preferred)
         time.sleep(18)

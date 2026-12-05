@@ -7,7 +7,6 @@ on:
     paths:
       - '.github/workflows/android-source-audit.yml'
       - '.github/scripts/android_source_audit.py'
-      - 'src/fr/manhuarm/**'
       - 'src/fr/scanmanga/**'
 
 permissions:
@@ -37,7 +36,7 @@ jobs:
           umask 077
           trap 'rm -f signingkey.jks' EXIT
           printf '%s' "$SIGNING_KEY" | base64 --decode > signingkey.jks
-          ./gradlew --no-daemon :src:fr:manhuarm:assembleRelease :src:fr:rimuscans:assembleRelease :src:fr:scanmanga:assembleRelease
+          ./gradlew --no-daemon :src:fr:rimuscans:assembleRelease :src:fr:scanmanga:assembleRelease
       - name: Remove signing key
         if: always()
         run: rm -f signingkey.jks
@@ -49,7 +48,7 @@ jobs:
       - name: Run published APKs in Mihon
         env:
           SOURCE_AUDIT_LIMIT: "2"
-          SOURCE_AUDIT_ONLY: "manhuarm,scanmanga"
+          SOURCE_AUDIT_ONLY: "rimuscans,scanmanga"
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 35

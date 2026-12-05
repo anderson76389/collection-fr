@@ -18,7 +18,6 @@ Une page d'accueil accessible, une compilation réussie ou une image télécharg
 | Japscan | Accueil, catalogue, fiche One Piece et chapitre 1194 | Accueil 200 ; catalogue, fiche et chapitre 403 Cloudflare. Le lecteur WebView du dépôt n'a pas pu être exécuté ici. Pas de nouvelle correction du lecteur confirmée. |
 | Manga-Scantrad | `https://manga-scantrad.io/` | HTTP 403 Cloudflare ; lecture non validée. |
 | Mangas Origines | `https://mangas-origines.fr/` | HTTP 403 Cloudflare ; lecture non validée. |
-| Manhuarm | `/manga/?m_orderby=trending` | HTTP 403 Cloudflare ; recherche, détails et traduction des images non validés. |
 | Pantheon Scan | Catalogue : 12 cartes ; fiche Solo Leveling ; POST `/ajax/chapters/` ; chapitre 194 : 12 pages, images 1/7/12 décodées | Parcours HTTP accessible. |
 | Phenix Scans | Accueil et API `/api/front/homepage?section=top` | Accueil 502 ; API 522. Le serveur d'origine de l'API ne répond pas depuis cet environnement. |
 | Rimu Scans | `https://rimuscan.fr/` | HTTP 403 Cloudflare ; lecture non validée. |

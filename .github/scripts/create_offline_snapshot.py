@@ -58,8 +58,9 @@ def index_from_mirror(mirror: Path, archive: Path) -> list[dict]:
         (archive / filename).write_text(contents + "\n", encoding="utf-8")
     index = json.loads((archive / "index.json").read_text(encoding="utf-8"))
     extensions = index["extensionList"]["extensions"]
-    assert len(extensions) == 30, f"Unexpected published extension count: {len(extensions)}"
-    assert len({x["packageName"] for x in extensions}) == 30
+    assert len(extensions) == 29, f"Unexpected published extension count: {len(extensions)}"
+    assert len({x["packageName"] for x in extensions}) == 29
+    assert all(not x["packageName"].endswith(".manhuarm") for x in extensions)
     assert len(index["signingKey"]) == 64
     return extensions
 
@@ -83,13 +84,15 @@ def release_downloads(archive: Path, extensions: list[dict]) -> list[str]:
     for tag in sorted(tags):
         folder = archive / "releases" / tag
         folder.mkdir(parents=True, exist_ok=True)
-        cmd("gh", "release", "download", tag, "--repo", REPO, "--dir", str(folder))
+        names = sorted(name for release, name in expected_files if release == tag)
+        patterns = [arg for name in names for arg in ("--pattern", name)]
+        cmd("gh", "release", "download", tag, "--repo", REPO, "--dir", str(folder), *patterns)
     for tag, name in sorted(expected_files):
         asset = archive / "releases" / tag / name
         assert asset.is_file() and asset.stat().st_size > 512, (
             f"Indexed release file missing: {tag}/{name}"
         )
-    assert len(expected_files) == 60, f"Expected 60 APK/JAR URLs, got {len(expected_files)}"
+    assert len(expected_files) == 58, f"Expected 58 APK/JAR URLs, got {len(expected_files)}"
     return sorted(tags)
 
 
@@ -104,7 +107,7 @@ def hashes(archive: Path) -> None:
         )
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         lines.append(f"{digest}  {relative}")
-    assert len(lines) >= 65, f"Incomplete backup file inventory: {len(lines)}"
+    assert len(lines) >= 63, f"Incomplete backup file inventory: {len(lines)}"
     manifest = archive / "SHA256SUMS.txt"
     manifest.write_text("\n".join(lines) + "\n", encoding="utf-8")
     for line in lines:
@@ -157,7 +160,7 @@ def main():
             rel = path.relative_to(archive).as_posix()
             assert not rel.lower().endswith((".jks", ".keystore", ".p12"))
             lines.append(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {rel}")
-        assert len(lines) >= 65, "Incomplete SHA-256 inventory"
+        assert len(lines) >= 63, "Incomplete SHA-256 inventory"
         (archive / "SHA256SUMS.txt").write_text(
             "\n".join(lines) + "\n", encoding="utf-8"
         )
@@ -175,7 +178,7 @@ def main():
             f"{Path(archive_path).name}\n", encoding="utf-8"
         )
         print(json.dumps({
-            "backup": archive_path, "archive_bytes": size, "indexed_assets": 60,
+            "backup": archive_path, "archive_bytes": size, "indexed_assets": 58,
             "branches": branches, "tags": tags, "manifest_entries": len(lines)
         }, ensure_ascii=False, indent=2))
 

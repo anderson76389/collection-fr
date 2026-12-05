@@ -7,7 +7,6 @@ Requêtes publiques ordinaires, depuis l'environnement de contrôle, sans sessio
 | Site | Catalogue ou accueil | Fiche échantillonnée | Chapitre échantillonné |
 | --- | --- | --- | --- |
 | Astral-Manga | HTTP 200, 5,32 s | HTTP 200, 6,05 s | HTTP 200, 5,32 s |
-| Manhuarm | HTTP 200, 5,67 s | HTTP 200, 5,08 s | HTTP 200, 5,74 s |
 | Lelmanga | HTTP 200, 4,50 s | HTTP 200, 4,62 s | Non remesuré |
 | Dassou Scan | HTTP 200, 4,52 s | HTTP 200, 5,61 s | HTTP 200, 4,57 s |
 
@@ -19,7 +18,6 @@ Sur AnimeSama, les 48 cartes échantillonnées fournissent une URL originale `da
 
 - **AnimeSama 1.4.22** : préférer les originaux `data-img` aux miniatures, dans le parseur commun du catalogue et des récents. Adapter aussi les couvertures des fiches. Le client de l'extension place l'image entière dans un cadre portrait 2:3 sombre, sans découper le dessin, avec une largeur maximale de 1 000 pixels et un encodage JPEG qualité 95. Le marqueur d'URL renouvelle la clé du cache des couvertures. Les requêtes et les images de chapitres ne portent pas ce marqueur et passent normalement.
 - **Astral-Manga 1.4.53** : appliquer aux pages de chapitres le mécanisme de résolution différée déjà utilisé pour les couvertures. La liste de pages ne déclenche plus une requête de signature synchrone par image ; chaque signature est demandée uniquement au chargement de l'image correspondante. Les URL signées et leur contrôle d'accès restent fournis par le site.
-- **Manhuarm 1.6.6** : les images de `cdn.manhuarmtl.com`, observées dans le lecteur réel, ne partagent plus la file de deux requêtes par seconde des pages HTML et du lecteur OCR. Les limites des requêtes au site et aux traducteurs restent en place. Réutiliser brièvement les fiches identiques. Les traductions parallèles partagent désormais une seule initialisation de session Bing et une seule actualisation lorsqu’une même session échoue. Les paramètres de session sont capturés ensemble pour chaque requête de traduction. La récupération OCR et la composition des bulles ne changent pas ; les pages contenant les identifiants OCR à usage unique restent toujours chargées par le chemin réseau existant.
 - **Lelmanga 1.6.3** : compléter le cache existant par la fusion des requêtes simultanées vers le même document ; fournir une copie indépendante aux parseurs de fiche, chapitres et œuvres liées.
 - **Dassou Scan 1.6.5** : réutiliser brièvement les documents de fiche/lecteur et fusionner leurs requêtes simultanées ; respecter les indicateurs demandant les détails ou les chapitres, et éviter toute requête si aucun n'est demandé. Le filtrage premium reste intact.
 

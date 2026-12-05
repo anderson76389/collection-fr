@@ -16,6 +16,9 @@ if len(FINGERPRINT) != 64 or any(char not in "0123456789abcdef" for char in FING
     raise ValueError("SIGNING_FINGERPRINT must be a SHA-256 certificate fingerprint")
 RELEASE_TAG = COMMIT_SHA[:7]
 
+RETIRED_PACKAGES = {"eu.kanade.tachiyomi.extension.all.manhuarm", "eu.kanade.tachiyomi.extension.fr.manhuarm"}
+RETIRED_SOURCE_IDS = {"8537659881437820380"}
+
 EXPECTED_MODULES = {
     "src/fr/banchanscan",
     "src/fr/mangakawaii",
@@ -38,7 +41,6 @@ EXPECTED_MODULES = {
     "src/fr/scanvf",
     "src/fr/blossomscans",
     "src/fr/pantheonscan",
-    "src/fr/manhuarm",
     "src/all/asurascans",
     "src/fr/mangaball",
     "src/all/flamecomics",
@@ -167,6 +169,10 @@ def main() -> None:
         raise RuntimeError(f"Build did not produce source metadata for: {', '.join(sorted(missing))}")
 
     extensions.sort(key=lambda item: item["packageName"])
+    if any(item["packageName"] in RETIRED_PACKAGES or
+           any(str(source["id"]) in RETIRED_SOURCE_IDS for source in item["sources"])
+           for item in extensions):
+        raise RuntimeError("Retired source cannot be published")
 
     # Fail closed: unexpected builds must not silently change identities or signing.
     previous_index_path = REPO_DIR / "index.json"
@@ -180,12 +186,14 @@ def main() -> None:
         }
         new_packages = {item["packageName"]: item for item in extensions}
         removed_packages = old_packages.keys() - new_packages.keys()
-        if removed_packages:
+        if removed_packages - RETIRED_PACKAGES:
             raise RuntimeError(
                 "Unexpected removed extensions in Mihon index: "
                 + ", ".join(sorted(removed_packages))
             )
         for package, old in old_packages.items():
+            if package in RETIRED_PACKAGES:
+                continue
             current = new_packages[package]
             old_ids = {source["id"] for source in old["sources"]}
             new_ids = {source["id"] for source in current["sources"]}

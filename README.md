@@ -58,7 +58,7 @@ Le fichier est hébergé sur la branche **`repo`** et référence l'index des ex
 
 ## 📖 Les extensions
 
-L'[index publié sur la branche `repo`](https://raw.githubusercontent.com/anderson76389/collection-fr/repo/index.json) répertorie les 30 extensions actuellement publiées. La liste peut évoluer au fil des publications.
+L'[index publié sur la branche `repo`](https://raw.githubusercontent.com/anderson76389/collection-fr/repo/index.json) répertorie les 29 extensions actuellement publiées. La liste peut évoluer au fil des publications.
 
 <details open>
 <summary><strong>🇫🇷 Sources françaises et orientées lecture en français</strong></summary>
@@ -69,7 +69,7 @@ L'[index publié sur la branche `repo`](https://raw.githubusercontent.com/anders
 
 **Manhwas, webtoons et autres catalogues**
 
-`Webtoons.com` · `Solaris Scans` · `Manhuarm` · `Manga Ball` · `SayManhwa` · `Blossom Scans` · `Pantheon Scan` · `Poseidon Scans` · `Raijin Scans` · `Rimu Scans` · `Dassou Scan`
+`Webtoons.com` · `Solaris Scans` · `Manga Ball` · `SayManhwa` · `Blossom Scans` · `Pantheon Scan` · `Poseidon Scans` · `Raijin Scans` · `Rimu Scans` · `Dassou Scan`
 
 </details>
 
@@ -87,7 +87,7 @@ L'index peut inclure des sources classées `all` ainsi que d'autres extensions r
 
 ## 🎨 Logos des extensions
 
-Les 30 logos publiés sont stockés localement dans `assets/source-logos/` en PNG 512 × 512, sans dépendance aux sites référencés au moment de l'affichage. Les logos sont maintenant figés dans ce dépôt : chaque changement d'image est manuel, auditable et contrôlé par le script `.github/scripts/verify_catalog_integrity.py`. Le workflow de publication ne consulte plus les sites pour remplacer les images. En l'absence d'original net, un agrandissement de qualité est utilisé ; **il ne restitue pas les détails qui n'existent pas dans la source**. Le rapport `assets/source-logos/logo-audit.json` précise le traitement appliqué à chaque icône.
+Les 29 logos publiés sont stockés localement dans `assets/source-logos/` en PNG 512 × 512, sans dépendance aux sites référencés au moment de l'affichage. Les logos sont maintenant figés dans ce dépôt : chaque changement d'image est manuel, auditable et contrôlé par le script `.github/scripts/verify_catalog_integrity.py`. Le workflow de publication ne consulte plus les sites pour remplacer les images. En l'absence d'original net, un agrandissement de qualité est utilisé ; **il ne restitue pas les détails qui n'existent pas dans la source**. Le rapport `assets/source-logos/logo-audit.json` précise le traitement appliqué à chaque icône.
 
 ## 🏗️ Organisation du dépôt
 
@@ -112,7 +112,7 @@ Les deux versions exactes de l’API de compilation sont [conservées dans ce d�
 
 ### Bibliothèques conservées et nettoyage
 
-Les modules `lib-multisrc/pam`, `lib/ece` et `lib/secretstream` ont été retirés après vérification des dépendances Gradle des 30 extensions. Les thèmes utilisés (`iken`, `madara`, `mangathemesia`, `mmrcms`, `origines`, `scanreader`) et les bibliothèques nécessaires (`i18n`, `textinterceptor`) restent conservés. Les tests GitHub Actions valident le graph de compilation après ce nettoyage.
+Les modules `lib-multisrc/pam`, `lib/ece` et `lib/secretstream` ont été retirés après vérification des dépendances Gradle des 29 extensions. Les thèmes utilisés (`iken`, `madara`, `mangathemesia`, `mmrcms`, `origines`, `scanreader`) et les bibliothèques nécessaires (`i18n`, `textinterceptor`) restent conservés. Les tests GitHub Actions valident le graph de compilation après ce nettoyage.
 
 ## ⚙️ Compiler et publier
 
@@ -162,7 +162,7 @@ Lance ensuite **Actions → Build and publish personal extensions → Run workfl
 
 ## 🛡️ Sauvegarde, signature et entretien
 
-Le dépôt **ne publie plus les logos à partir d'Internet pendant les compilations**. Le contrôle `.github/scripts/verify_catalog_integrity.py` vérifie les 30 modules et leurs images PNG (512 × 512 pour Mihon, cinq tailles Android). La publication vérifie aussi que la clé de signature, les identifiants des sources et les codes de version ne régressent pas.
+Le dépôt **ne publie plus les logos à partir d'Internet pendant les compilations**. Le contrôle `.github/scripts/verify_catalog_integrity.py` vérifie les 29 modules et leurs images PNG (512 × 512 pour Mihon, cinq tailles Android). La publication vérifie aussi que la clé de signature, les identifiants des sources et les codes de version ne régressent pas.
 
 **Sauvegarde hors ligne Windows (PowerShell 5.1)** : installer Git et [GitHub CLI](https://cli.github.com/), puis lancer :
 
@@ -178,12 +178,12 @@ Le dossier généré contient un **bundle Git avec l'historique et les deux bran
 
  **Le keystore de signature n'est jamais récupérable depuis GitHub Actions : conserver soi-même une copie du .jks et des mots de passe dans un coffre chiffré hors dépôt.** Prévoir au moins deux sauvegardes sur des supports indépendants.
 
-La maintenance des Releases/Actions se fait via [**Safe history and release maintenance**](.github/workflows/maintenance.yml). Elle vérifie les 60 APK/JAR du catalogue actif et les 60 fichiers de la sauvegarde de référence avant de classer les anciennes Releases comme préversions. Aucune Release, aucun APK/JAR ni aucun tag n'est supprimé. Les quatre premières et quatre dernières Releases, les références actives et la référence de mise à jour Android sont conservées. Les exécutions manuelles sont en **simulation par défaut**. Le nettoyage des anciens runs Actions est facultatif et nécessite une exécution manuelle avec `dry_run=false` et `prune_actions=true` ; il conserve au moins les 200 derniers runs, tous ceux de moins de 60 jours, les runs actifs, les derniers résultats par workflow et les runs des Releases protégées.
+La maintenance des Releases/Actions se fait via [**Safe history and release maintenance**](.github/workflows/maintenance.yml). Elle vérifie les 58 APK/JAR du catalogue actif et les 58 fichiers conservés de la sauvegarde de référence avant de classer les anciennes Releases comme préversions. La maintenance générale ne supprime aucune Release ni aucun tag. Seuls les APK/JAR des sources explicitement retirées définitivement peuvent être supprimés par le script de retrait dédié. Les quatre premières et quatre dernières Releases, les références actives et la référence de mise à jour Android sont conservées. Les exécutions manuelles sont en **simulation par défaut**. Le nettoyage des anciens runs Actions est facultatif et nécessite une exécution manuelle avec `dry_run=false` et `prune_actions=true` ; il conserve au moins les 200 derniers runs, tous ceux de moins de 60 jours, les runs actifs, les derniers résultats par workflow et les runs des Releases protégées.
 
 L'historique des commits Git et les tags ne sont jamais réécrits par cette maintenance.
 
 **Test des mises à jour Android et archive de récupération :** lancer [Verify Android updates and prepare offline backup](.github/workflows/backup-and-upgrade-check.yml) depuis **Actions → Run workflow**. Ce workflow :
-- compare les 30 packages entre une précédente Release et la publication courante ; vérifie les APK réellement signés, les identifiants de sources, les versions, puis installe chaque ancien APK et son successeur par-dessus sur un émulateur Android ;
+- compare les 29 packages entre une précédente Release et la publication courante ; vérifie les APK réellement signés, les identifiants de sources, les versions, puis installe chaque ancien APK et son successeur par-dessus sur un émulateur Android ;
 - produit une archive `collection-fr-offline-*.tar.gz` comprenant **toutes les branches et l'historique Git sous forme de bundle**, les fichiers `repo.json`/`index.json`, les APK et JAR référencés, un manifeste et les SHA-256 ;
 - fournit deux téléchargements dans les **Artifacts** de l'exécution GitHub Actions (conservation temporaire : 30 jours).
 

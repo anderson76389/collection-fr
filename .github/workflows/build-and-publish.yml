@@ -115,7 +115,6 @@ jobs:
             :src:fr:scanvf
             :src:fr:blossomscans
             :src:fr:pantheonscan
-            :src:fr:manhuarm
             :src:all:asurascans
             :src:fr:mangaball
             :src:all:flamecomics
@@ -181,6 +180,12 @@ jobs:
           git add index.json repo.json
           git commit -m "Publish Collection FR extension index"
           git push origin repo
+
+      - name: Remove only permanently retired release assets
+        if: ${{ steps.gate.outputs.enabled == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 source/.github/scripts/purge_retired_assets.py
 
       - name: Remove signing key
         if: always()

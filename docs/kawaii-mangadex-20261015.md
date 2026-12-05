@@ -1,12 +1,4 @@
-# Manhuarm, Mangakawaii et MangaDex — 15 octobre 2026
-
-## Manhuarm 1.6.4
-
-Le module est déplacé vers `src/fr/manhuarm`, en conservant le paquet Android `all.manhuarm`, l'identifiant français `8537659881437820380`, les polices, licences et réglages. La source Multiple est retirée et la langue cible reste le français.
-
-Les dialogues français natifs sont désormais prioritaires ; seuls les dialogues sans français passent par le traducteur. Les textes ne déclenchent plus « Dialog not found » lorsqu'une traduction native est présente sans champ `text`. Le dessin et la traduction des bulles reconnaissent les fragments de données indépendamment du suffixe et des paramètres de l'URL de l'image. Les fragments sont construits avec HttpUrl afin de préserver les caractères du texte. Les mises à jour respectent les demandes de détails et de chapitres ; les chapitres sans date connue ne sont plus éliminés à tort. Les lecteurs sans texte exploitable ou sans correspondance entre texte et images produisent un message explicite au lieu d'afficher silencieusement des bulles vides.
-
-Vérification actuelle : catalogue, fiche Nightwatcher avec 698 liens de chapitres, chapitre 688 avec 18 images et script lecteur reconnu. Le service OCR renvoie HTTP 403 dans la sonde HTTP de cet environnement. Le lecteur conserve l'exécution du JavaScript du site dans la WebView Android ; aucune nouvelle méthode de contournement du service n'est ajoutée. La récupération du texte et sa composition complète dans Mihon ne sont pas validables sans téléphone ou émulateur.
+# Mangakawaii et MangaDex — 15 octobre 2026
 
 ## Mangakawaii 1.6.3
 

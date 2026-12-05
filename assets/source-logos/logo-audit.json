@@ -266,20 +266,6 @@
     "note": ""
   },
   {
-    "name": "manhuarm",
-    "size": [
-      512,
-      512
-    ],
-    "original_size": [
-      512,
-      512
-    ],
-    "method": "preserved-local",
-    "source": "assets/source-logos/manhuarm-icon.png",
-    "note": ""
-  },
-  {
     "name": "ortegascans",
     "size": [
       512,

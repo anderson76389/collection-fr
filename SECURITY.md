@@ -1,6 +1,6 @@
 # Sécurité de Collection FR
 
-Les APK et JAR publics et l'index Mihon doivent rester disponibles. Ne jamais modifier les identifiants de sources ou la clé de signature pour une simple opération de maintenance.
+Les APK et JAR publics et l'index Mihon doivent rester disponibles. Ne jamais modifier les identifiants de sources conservées ou la clé de signature pour une simple opération de maintenance. Les sources retirées définitivement sont exclues par une liste de refus explicite ; leur suppression ne doit affecter aucun autre fichier publié.
 
 ## Secrets et publication
 
@@ -19,4 +19,4 @@ Les APK et JAR publics et l'index Mihon doivent rester disponibles. Ne jamais mo
 
 ## Maintenance
 
-Conserver le catalogue actif, les versions de secours et toutes les URL historiques des Releases. La maintenance peut classer d'anciennes Releases comme préversions, mais ne supprime ni Releases ni fichiers. Le nettoyage d'anciens journaux Actions est manuel et désactivé par défaut. Ne pas réécrire l'historique Git à des fins d'entretien ordinaire.
+Conserver le catalogue actif, les versions de secours et toutes les URL historiques des Releases. La maintenance peut classer d'anciennes Releases comme préversions, mais ne supprime ni Releases ni fichiers des sources conservées. Le nettoyage d'anciens journaux Actions est manuel et désactivé par défaut. Ne pas réécrire l'historique Git à des fins d'entretien ordinaire.

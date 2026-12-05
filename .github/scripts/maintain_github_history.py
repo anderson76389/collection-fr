@@ -67,7 +67,11 @@ def read_index(ref="repo"):
     content = base64.b64decode(response["content"]).decode("utf-8")
     index = json.loads(content)
     extensions = index["extensionList"]["extensions"]
-    assert len(extensions) == 30, "Unexpected Mihon extension count; abort maintenance"
+    retired = {"eu.kanade.tachiyomi.extension.all.manhuarm", "eu.kanade.tachiyomi.extension.fr.manhuarm"}
+    if ref != "repo":
+        extensions = [ext for ext in extensions if ext["packageName"] not in retired]
+    assert len(extensions) == 29, "Unexpected Mihon extension count; abort maintenance"
+    assert all(ext["packageName"] not in retired for ext in extensions)
     assert len(index.get("signingKey", "")) == 64, "Unexpected signing key; abort"
     return extensions
 
