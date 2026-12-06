@@ -115,10 +115,14 @@ abstract class SolarisScans :
                 if (link.parents().any { ancestor ->
                         val marker = (ancestor.id() + " " + ancestor.className()).lowercase()
                         "recommend" in marker || "discover" in marker ||
-                            (ancestor.tagName() == "section" &&
-                                ancestor.selectFirst("h2, h3")?.text()?.equals("À découvrir", ignoreCase = true) == true)
+                            (
+                                ancestor.tagName() == "section" &&
+                                ancestor.selectFirst("h2, h3")?.text()?.equals("À découvrir", ignoreCase = true) == true
+                            )
                     }
-                ) return@mapNotNull null
+                ) {
+                    return@mapNotNull null
+                }
 
                 val card = link.closest("article") ?: link.parent() ?: link
                 val title = link.selectFirst("h2, h3, h4, [class*=title]")?.textOrNull()

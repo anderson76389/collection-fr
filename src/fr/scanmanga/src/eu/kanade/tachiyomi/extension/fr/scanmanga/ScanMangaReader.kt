@@ -175,8 +175,11 @@ internal object ScanMangaReader {
                             resolve(body)
                         } else {
                             lastState = "API HTTP $code" + if (body.isBlank()) " vide" else ""
-                            if (code == 403) reject(ChallengeRequired())
-                            else if (code >= 400) reject(IOException("Scan-Manga : API du lecteur HTTP $code."))
+                            if (code == 403) {
+                                reject(ChallengeRequired())
+                            } else if (code >= 400) {
+                                reject(IOException("Scan-Manga : API du lecteur HTTP $code."))
+                            }
                         }
                     }
                 }
