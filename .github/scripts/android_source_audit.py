@@ -99,7 +99,7 @@ def main():
     download(INDEX_URL, OUT / "index.json")
     index = json.loads((OUT / "index.json").read_text())
     assert index["signingKey"] == SIGNING_KEY
-    candidates = {slug: "src/fr/" + slug for slug in ("rimuscans", "scanmanga")}
+    candidates = {slug: "src/fr/" + slug for slug in ("rimuscans", "scanmanga", "solarisscans")}
     all_extensions = index["extensionList"]["extensions"]
     selected = {slug for slug in os.environ.get("SOURCE_AUDIT_ONLY", "").split(",") if slug}
     if PUBLISHED_ONLY:

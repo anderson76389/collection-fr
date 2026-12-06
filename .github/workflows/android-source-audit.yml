@@ -8,6 +8,7 @@ on:
       - '.github/workflows/android-source-audit.yml'
       - '.github/scripts/android_source_audit.py'
       - 'src/fr/scanmanga/**'
+      - 'src/fr/solarisscans/**'
 
 permissions:
   contents: read
@@ -36,7 +37,7 @@ jobs:
           umask 077
           trap 'rm -f signingkey.jks' EXIT
           printf '%s' "$SIGNING_KEY" | base64 --decode > signingkey.jks
-          ./gradlew --no-daemon :src:fr:rimuscans:assembleRelease :src:fr:scanmanga:assembleRelease
+          ./gradlew --no-daemon :src:fr:rimuscans:assembleRelease :src:fr:scanmanga:assembleRelease :src:fr:solarisscans:assembleRelease
       - name: Remove signing key
         if: always()
         run: rm -f signingkey.jks
@@ -45,10 +46,10 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Run published APKs in Mihon
+      - name: Test candidate APKs in Mihon
         env:
-          SOURCE_AUDIT_LIMIT: "2"
-          SOURCE_AUDIT_ONLY: "rimuscans,scanmanga"
+          SOURCE_AUDIT_LIMIT: "3"
+          SOURCE_AUDIT_ONLY: "rimuscans,scanmanga,solarisscans"
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 35
