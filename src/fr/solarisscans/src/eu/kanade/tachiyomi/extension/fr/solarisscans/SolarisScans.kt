@@ -112,17 +112,12 @@ abstract class SolarisScans :
                 if (href.host != host || segments.size != 2 || segments.first() != "manga") {
                     return@mapNotNull null
                 }
-                if (link.parents().any { ancestor ->
-                        val marker = (ancestor.id() + " " + ancestor.className()).lowercase()
-                        "recommend" in marker || "discover" in marker ||
-                            (
-                                ancestor.tagName() == "section" &&
-                                ancestor.selectFirst("h2, h3")?.text()?.equals("À découvrir", ignoreCase = true) == true
-                            )
-                    }
-                ) {
-                    return@mapNotNull null
+                val isSuggestion = link.parents().any { ancestor ->
+                    val marker = (ancestor.id() + " " + ancestor.className()).lowercase()
+                    val sectionTitle = if (ancestor.tagName() == "section") ancestor.selectFirst("h2, h3")?.text() else null
+                    "recommend" in marker || "discover" in marker || sectionTitle.equals("À découvrir", ignoreCase = true)
                 }
+                if (isSuggestion) return@mapNotNull null
 
                 val card = link.closest("article") ?: link.parent() ?: link
                 val title = link.selectFirst("h2, h3, h4, [class*=title]")?.textOrNull()
