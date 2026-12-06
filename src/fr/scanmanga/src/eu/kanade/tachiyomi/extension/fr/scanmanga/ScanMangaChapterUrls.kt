@@ -18,7 +18,7 @@ internal object ScanMangaChapterUrls {
         val base = baseUrl.toHttpUrl()
         val chapter = base.resolve(storedUrl) ?: throw IOException("Scan-Manga : adresse du chapitre invalide.")
         // Do not rewrite any other explicitly published chapter host.
-        return if (chapter.host == "m.{base.topPrivateDomain()}") {
+        return if (chapter.host == "m.${base.topPrivateDomain()}") {
             chapter.newBuilder().host(base.host).build().toString()
         } else {
             chapter.toString()
