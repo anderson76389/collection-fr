@@ -215,35 +215,52 @@ abstract class ScanManga :
     override fun searchMangaRequest(page: Int, query: String, filters: FilterList): Request {
         val url = baseSearchUrl
             .toHttpUrl().newBuilder()
-            .addQueryParameter("term", query)
+            .addQueryParameter("term", query.trim())
             .build()
             .toString()
 
         val newHeaders = headers.newBuilder()
-            .add("Content-type", "application/json; charset=UTF-8")
+            .set("Accept", "application/json, text/plain, */*")
+            .set("Content-Type", "application/json; charset=UTF-8")
+            .set("Referer", "$baseUrl/")
+            .set("Origin", baseUrl)
+            .removeAll("upgrade-insecure-requests")
             .build()
 
         return GET(url, newHeaders)
     }
 
     override fun searchMangaParse(response: Response): MangasPage {
+        val query = response.request.url.queryParameter("term").orEmpty().trim()
         val json = response.body.string().trim()
-        if (json.isEmpty() || json == "[]") {
-            return MangasPage(emptyList(), false)
-        }
+        val items = if (json.isBlank() || json == "[]") emptyList() else json.parseAs<MangaSearchDto>().title.orEmpty()
+        val mangas = items.mapNotNull { item ->
+            val series = baseUrl.toHttpUrl().resolve(item.url) ?: return@mapNotNull null
+            if (series.topPrivateDomain() != domain || item.nom_match.isBlank()) return@mapNotNull null
+            SManga.create().apply {
+                title = item.nom_match
+                setUrlWithoutDomain(series.toString())
+                val thumbnail = item.image.toHttpUrlOrNull()?.toString()
+                    ?: item.image.takeIf(String::isNotBlank)?.let { image -> "https://static.$domain/img/manga/${image.trimStart('/')}" }
+                thumbnail_url = seriesCoverUrl(series.toString(), thumbnail)
+            }
+        }.distinctBy { it.url }
+        if (mangas.isNotEmpty() || query.isBlank()) return MangasPage(mangas, false)
 
-        return MangasPage(
-            json.parseAs<MangaSearchDto>().title?.map {
-                SManga.create().apply {
-                    title = it.nom_match
-                    setUrlWithoutDomain(it.url)
-                    val thumbnail = it.image.toHttpUrlOrNull()?.toString()
-                        ?: it.image.takeIf(String::isNotBlank)?.let { image -> "https://static.$domain/img/manga/${image.trimStart('/')}" }
-                    thumbnail_url = baseUrl.toHttpUrl().resolve(it.url)?.let { url -> seriesCoverUrl(url.toString(), thumbnail) } ?: thumbnail
-                }
-            } ?: emptyList(),
-            false,
-        )
+        // The ordinary public series directory can still contain matching titles
+        // when quick search returns an empty result. Never replay a refused request.
+        val directory = client.newCall(GET("$baseUrl/scanlation/liste_series.html", headers)).execute().use { result ->
+            if (!result.isSuccessful) return MangasPage(emptyList(), false)
+            result.asJsoup()
+        }
+        val fallback = ScanMangaPublicSearch.parse(directory, query, domain).map { item ->
+            SManga.create().apply {
+                title = item.title
+                setUrlWithoutDomain(item.url)
+                thumbnail_url = seriesCoverUrl(item.url, item.thumbnail)
+            }
+        }
+        return MangasPage(fallback, false)
     }
 
     // Details
@@ -300,33 +317,24 @@ abstract class ScanManga :
                 }
             }
         } else {
-            document.select("li.chapitre").map { element ->
-                val link = element.selectFirst("div.chapitre_nom a[href]")!!
+            document.select("li.chapitre").mapNotNull { element ->
+                val link = element.selectFirst("div.chapitre_nom a[href]") ?: return@mapNotNull null
+                val chapterUrl = link.absUrl("href").toHttpUrlOrNull() ?: return@mapNotNull null
+                if (chapterUrl.topPrivateDomain() != domain || !chapterUrl.encodedPath.startsWith("/lecture-en-ligne/")) return@mapNotNull null
 
                 SChapter.create().apply {
                     name = link.text()
-                    setChapterUrl(link.absUrl("href"))
+                    setChapterUrl(chapterUrl.toString())
                 }
             }
         }
     }
 
     private fun SChapter.setChapterUrl(absoluteUrl: String) {
-        if (absoluteUrl.toHttpUrl().topPrivateDomain() == baseUrl.toHttpUrl().topPrivateDomain()) {
-            setUrlWithoutDomain(absoluteUrl)
-        } else {
-            url = absoluteUrl
-        }
+        url = ScanMangaChapterUrls.storageUrl(baseUrl, absoluteUrl)
     }
 
-    override fun getChapterUrl(chapter: SChapter): String {
-        val url = chapter.url.toHttpUrlOrNull() ?: "$baseUrl${chapter.url}".toHttpUrl()
-        return if (url.topPrivateDomain() == domain) {
-            url.newBuilder().host(baseUrl.toHttpUrl().host).build().toString()
-        } else {
-            url.toString()
-        }
-    }
+    override fun getChapterUrl(chapter: SChapter): String = ScanMangaChapterUrls.resolve(baseUrl, chapter.url)
 
     // Pages
     private fun decodeHunter(obfuscatedJs: String): String {
@@ -407,7 +415,7 @@ abstract class ScanManga :
     }.subscribeOn(Schedulers.io()).timeout(38, TimeUnit.SECONDS)
 
     private fun fetchPagesFromSiteReader(chapterUrl: String): List<Page> {
-        val chapterId = chapterUrl.substringAfterLast('_').substringBefore('.').toIntOrNull()
+        val chapterId = ScanMangaChapterUrls.chapterId(chapterUrl)
             ?: throw IllegalStateException("Scan-Manga : identifiant du chapitre introuvable.")
         val payload = try {
             ScanMangaReader.capture(chapterUrl, chapterId, readerUserAgent)

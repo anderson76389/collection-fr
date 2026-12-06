@@ -1,0 +1,38 @@
+package eu.kanade.tachiyomi.extension.fr.scanmanga
+
+import org.jsoup.Jsoup
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class ScanMangaPublicSearchTest {
+    private val base = "https://www.scan-manga.com"
+
+    @Test
+    fun directoryFallbackFiltersAndDeduplicatesRealSeries() {
+        val doc = Jsoup.parse(
+            """<a href="/123-456/Epee-du-nord.html">Épée du Nord</a>
+                <a href="/123-456/Epee-du-nord.html">Épée du Nord</a>
+                <a href="/456-789/Autre.html">Autre œuvre</a>
+                <a href="/lecture-en-ligne/Chapitre_123.html">Épée chapitre</a>
+                <a href="https://other.example/123-456/Epee.html">Épée</a>""",
+            base,
+        )
+        val matches = ScanMangaPublicSearch.parse(doc, "epee nord", "scan-manga.com")
+        assertEquals(listOf("Épée du Nord"), matches.map { it.title })
+        assertEquals("$base/123-456/Epee-du-nord.html", matches.single().url)
+    }
+
+    @Test
+    fun chapterAddressesPreserveLegacyIdsAndExplicitHosts() {
+        val path = "/lecture-en-ligne/Example_123.html"
+        assertEquals(path, ScanMangaChapterUrls.storageUrl(base, "https://m.scan-manga.com$path"))
+        assertEquals("$base$path", ScanMangaChapterUrls.resolve(base, path))
+        assertEquals("$base$path", ScanMangaChapterUrls.resolve(base, "https://m.scan-manga.com$path"))
+        val explicit = "https://reader.scan-manga.com$path"
+        assertEquals(explicit, ScanMangaChapterUrls.storageUrl(base, explicit))
+        assertEquals(explicit, ScanMangaChapterUrls.resolve(base, explicit))
+        assertEquals(123, ScanMangaChapterUrls.chapterId("$base$path?view=1"))
+        assertNull(ScanMangaChapterUrls.chapterId("$base/lecture-en-ligne/invalid.html"))
+    }
+}

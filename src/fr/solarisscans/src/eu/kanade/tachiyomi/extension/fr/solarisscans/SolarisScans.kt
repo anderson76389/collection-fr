@@ -73,92 +73,35 @@ abstract class SolarisScans :
         origins: List<String> = emptyList(),
     ): MangasPage {
         val host = baseUrl.toHttpUrl().host
-        val queryFields = if (query.isBlank()) listOf("catalog_q") else listOf("catalog_q", "q", "s")
-        for (queryField in queryFields) {
-            val url = "$baseUrl/manga/".toHttpUrl().newBuilder().apply {
-                if (query.isNotBlank()) {
-                    addQueryParameter(queryField, query)
-                    addQueryParameter("tab", "explore")
-                }
-                addQueryParameter("catalog_sort", sort)
-                statuses.forEach { addQueryParameter("catalog_status[]", it) }
-                origins.forEach { addQueryParameter("catalog_origin[]", it) }
-                if (page > 1) {
-                    addQueryParameter("catalog_page", page.toString())
-                }
-            }.build()
-
-            val document = client.get(
-                url,
-                headers.newBuilder()
-                    .set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                    .set("Referer", "$baseUrl/manga/")
-                    .build(),
-            ).asJsoup()
-
-            val root = document.selectFirst("main") ?: document
-            val cards = root.select("article.solaris-catalog-card")
-            // Prefer title links and real cover elements. The previous all-anchor scan
-            // also picked up suggestions, duplicate cover links and unrelated works.
-            val links = if (cards.isNotEmpty()) {
-                cards.mapNotNull { it.selectFirst("h2 a[href], h3 a[href], a[class*=title][href]") }
-                    .ifEmpty { root.select("a[href]") }
-            } else {
-                root.select("a[href]")
+        // Use the site's actual catalogue form instead of guessing extra query parameters.
+        val url = "$baseUrl/manga/".toHttpUrl().newBuilder().apply {
+            if (query.isNotBlank()) {
+                addQueryParameter("catalog_q", query)
             }
-            val mangas = links.mapNotNull { link ->
-                val href = link.absUrl("href").toHttpUrlOrNull() ?: return@mapNotNull null
-                val segments = href.pathSegments.filter { it.isNotBlank() }
-                if (href.host != host || segments.size != 2 || segments.first() != "manga") {
-                    return@mapNotNull null
-                }
-                val isSuggestion = link.parents().any { ancestor ->
-                    val marker = (ancestor.id() + " " + ancestor.className()).lowercase()
-                    val sectionTitle = if (ancestor.tagName() == "section") ancestor.selectFirst("h2, h3")?.text() else null
-                    "recommend" in marker || "discover" in marker || sectionTitle.equals("À découvrir", ignoreCase = true)
-                }
-                if (isSuggestion) return@mapNotNull null
-
-                val card = link.closest("article") ?: link.parent() ?: link
-                val title = link.selectFirst("h2, h3, h4, [class*=title]")?.textOrNull()
-                    ?: card.selectFirst("h2 a, h3 a, h2, h3, h4, [class*=title]")?.textOrNull()
-                    ?: link.selectFirst("img[alt]")?.attr("alt")?.takeIf { it.isNotBlank() }
-                    ?: link.attr("title").takeIf { it.isNotBlank() }
-                    ?: link.textOrNull()
-                    ?: return@mapNotNull null
-
-                if (query.isNotBlank() && !matchesSearch(title + " " + segments[1], query)) {
-                    return@mapNotNull null
-                }
-
-                SManga.create().apply {
-                    this.title = title
-                    setUrlWithoutDomain(href.newBuilder().query(null).fragment(null).build().toString())
-                    thumbnail_url = imageUrl(card.selectFirst(".solaris-catalog-card__cover img, img"))
-                }
-            }.distinctBy { it.url.trimEnd('/') }
-
-            val nextPage = (page + 1).toString()
-            val hasNextPage = mangas.isNotEmpty() && document.select("a[href]").any {
-                val next = it.absUrl("href").toHttpUrlOrNull()
-                next?.host == host && next.queryParameter("catalog_page") == nextPage
+            addQueryParameter("catalog_sort", sort)
+            statuses.forEach { addQueryParameter("catalog_status[]", it) }
+            origins.forEach { addQueryParameter("catalog_origin[]", it) }
+            if (page > 1) {
+                addQueryParameter("catalog_page", page.toString())
             }
-            if (mangas.isNotEmpty() || query.isBlank()) return MangasPage(mangas, hasNextPage)
-            // Try the alternate public search parameter only when the first response
-            // contains no matching works, never return an unrelated catalogue as results.
+        }.build()
+
+        val document = client.get(
+            url,
+            headers.newBuilder()
+                .set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                .set("Referer", "$baseUrl/manga/")
+                .build(),
+        ).asJsoup()
+        val records = SolarisCatalogue.parse(document, host, query)
+        val mangas = records.map { item ->
+            SManga.create().apply {
+                title = item.title
+                setUrlWithoutDomain(item.url)
+                thumbnail_url = imageUrl(item.cover)
+            }
         }
-        return MangasPage(emptyList(), false)
-    }
-
-    private fun matchesSearch(title: String, query: String): Boolean {
-        fun normalize(value: String): String = java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFD)
-            .replace(Regex("\\p{M}+"), "")
-            .lowercase(java.util.Locale.ROOT)
-            .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
-            .trim()
-        val normalized = normalize(title)
-        val terms = normalize(query).split(' ').filter(String::isNotBlank)
-        return terms.isEmpty() || terms.all { it in normalized }
+        return MangasPage(mangas, records.isNotEmpty() && SolarisCatalogue.hasNextPage(document, host, page))
     }
 
     override suspend fun getMangaByUrl(url: HttpUrl): SManga? {
