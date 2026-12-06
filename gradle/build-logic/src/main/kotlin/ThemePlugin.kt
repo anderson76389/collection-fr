@@ -44,7 +44,11 @@ class ThemePlugin : Plugin<Project> {
 
         dependencies {
             compileOnly(libs.bundles.common)
-            compileOnly(keiyoushi.libVersion.flatMap { if (it == "1.6") libs.tachiyomi.lib.v16 else libs.tachiyomi.lib.v14 })
+            if (providers.gradleProperty("collectionFr.useArchivedApi").orNull == "true") {
+                compileOnly(keiyoushi.libVersion.flatMap { if (it == "1.6") libs.tachiyomi.lib.v16 else libs.tachiyomi.lib.v14 })
+            } else {
+                addProvider("compileOnly", keiyoushi.libVersion.map { project(":stub:v${it.replace(".", "")}") })
+            }
             implementation(project(":core"))
         }
 

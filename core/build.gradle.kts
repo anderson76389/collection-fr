@@ -20,9 +20,14 @@ android {
 
 dependencies {
     compileOnly(libs.bundles.common)
-    compileOnly(libs.tachiyomi.lib.v16)
+    if (providers.gradleProperty("collectionFr.useArchivedApi").orNull == "true") {
+        compileOnly(libs.tachiyomi.lib.v16)
+        testImplementation(libs.tachiyomi.lib.v16)
+    } else {
+        compileOnly(project(":stub:v16"))
+        testImplementation(project(":stub:v16"))
+    }
 
     testImplementation(libs.bundles.common)
-    testImplementation(libs.tachiyomi.lib.v16)
     testImplementation(libs.junit)
 }

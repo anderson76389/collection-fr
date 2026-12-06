@@ -52,6 +52,8 @@ loadAllIndividualExtensions()
  */
 include(":core")
 include(":compiler")
+// Both host APIs stay local; do not change the published extension ABI.
+include(":stub:v14", ":stub:v16")
 
 // Load all modules under /lib
 File(rootDir, "lib").eachDir { include("lib:${it.name}") }
