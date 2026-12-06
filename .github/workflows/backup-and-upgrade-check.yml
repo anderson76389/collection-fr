@@ -73,8 +73,19 @@ jobs:
           NEW_TAG="$(sed -n '2p' upgrade/tags.txt)"
           echo "OLD_TAG=$OLD_TAG" >> "$GITHUB_ENV"
           echo "NEW_TAG=$NEW_TAG" >> "$GITHUB_ENV"
-          gh release download "$OLD_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir upgrade/old
-          gh release download "$NEW_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir upgrade/new
+          download_apks() {
+            local tag="$1" dir="$2"
+            for attempt in 1 2 3; do
+              if gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir "$dir" --clobber; then
+                return 0
+              fi
+              echo "::warning::Download attempt $attempt failed for $tag"
+              sleep "$((attempt * 3))"
+            done
+            return 1
+          }
+          download_apks "$OLD_TAG" upgrade/old
+          download_apks "$NEW_TAG" upgrade/new
       - name: Validate all 29 retained APK packages, signatures, versions and source identifiers
         run: |
           python3 .github/scripts/verify_android_upgrade.py \
