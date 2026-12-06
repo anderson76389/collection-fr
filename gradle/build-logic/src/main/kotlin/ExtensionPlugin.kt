@@ -175,8 +175,8 @@ class ExtensionPlugin : Plugin<Project> {
             extendsFrom(configurations.getByName("compileOnly"))
             // Select the compile variant for local Android stub projects.
             attributes {
-                attribute(BuildTypeAttr.ATTRIBUTE, objects.named("release"))
-                attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_API))
+                attribute(BuildTypeAttr.ATTRIBUTE, objects.named(BuildTypeAttr::class.java, "release"))
+                attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage::class.java, Usage.JAVA_API))
             }
         }
 
