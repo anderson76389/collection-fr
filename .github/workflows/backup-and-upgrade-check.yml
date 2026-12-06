@@ -59,12 +59,18 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p upgrade/old upgrade/new
-          gh api "repos/${GITHUB_REPOSITORY}/contents/index.json?ref=f815983fcdc2bf287b254c67de7c0077873b09c9" \
-            --jq '.content' | base64 --decode > upgrade/old-index.json
-          gh api "repos/${GITHUB_REPOSITORY}/contents/index.json?ref=repo" \
-            --jq '.content' | base64 --decode > upgrade/new-index.json
-          OLD_TAG="$(python3 -c 'import json; x=json.load(open("upgrade/old-index.json")); print(next(iter({a["resources"]["apkUrl"].split("/download/")[1].split("/")[0] for a in x["extensionList"]["extensions"]})))')"
-          NEW_TAG="$(python3 -c 'import json; x=json.load(open("upgrade/new-index.json")); print(next(iter({a["resources"]["apkUrl"].split("/download/")[1].split("/")[0] for a in x["extensionList"]["extensions"]})))')"
+          python3 - <<'PY'
+          import json, sys
+          from pathlib import Path
+          sys.path.insert(0, ".github/scripts")
+          from maintain_github_history import paginated, select_upgrade_indexes
+          old, new, old_tag, new_tag = select_upgrade_indexes(paginated("/releases"))
+          Path("upgrade/old-index.json").write_text(json.dumps(old))
+          Path("upgrade/new-index.json").write_text(json.dumps(new))
+          Path("upgrade/tags.txt").write_text(old_tag + "\n" + new_tag + "\n")
+          PY
+          OLD_TAG="$(sed -n '1p' upgrade/tags.txt)"
+          NEW_TAG="$(sed -n '2p' upgrade/tags.txt)"
           echo "OLD_TAG=$OLD_TAG" >> "$GITHUB_ENV"
           echo "NEW_TAG=$NEW_TAG" >> "$GITHUB_ENV"
           gh release download "$OLD_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir upgrade/old

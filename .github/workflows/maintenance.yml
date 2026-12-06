@@ -5,6 +5,11 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/maintenance.yml"
+      - ".github/scripts/maintain_github_history.py"
+  workflow_run:
+    workflows: ["Build and publish personal extensions"]
+    branches: [main]
+    types: [completed]
   workflow_dispatch:
     inputs:
       dry_run:
@@ -13,7 +18,7 @@ on:
         default: true
         required: true
       prune_actions:
-        description: "Also prune old completed Actions runs (never releases or Git history)"
+        description: "Also prune old completed Actions runs; preserve recent results and backups"
         type: boolean
         default: false
         required: true
@@ -28,18 +33,18 @@ concurrency:
 
 jobs:
   housekeeping:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Verify the live and rollback indexes before archiving old releases
+      - name: Verify live and rollback indexes before retaining four releases
         env:
           GH_TOKEN: ${{ github.token }}
           MAINTENANCE_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
-          MAINTENANCE_PRUNE_ACTIONS: ${{ github.event_name == 'workflow_dispatch' && inputs.prune_actions || false }}
+          MAINTENANCE_PRUNE_ACTIONS: ${{ github.event_name != 'workflow_dispatch' || inputs.prune_actions }}
         run: python3 .github/scripts/maintain_github_history.py
       - name: Keep the maintenance report
         if: always()
