@@ -15,7 +15,7 @@ internal object ScanMangaPublicSearch {
         if (terms.isEmpty()) return emptyList()
         return document.select("a[href]").mapNotNull { link ->
             val url = link.absUrl("href").toHttpUrlOrNull() ?: return@mapNotNull null
-            if (url.scheme != "https" || url.topPrivateDomain() != domain || !seriesPath.matches(url.encodedPath)) return@mapNotNull null
+            if (url.scheme != "https" || (url.host != domain && !url.host.endsWith(".$domain")) || !seriesPath.matches(url.encodedPath)) return@mapNotNull null
             val image = link.selectFirst("img")
             val title = link.text().ifBlank { link.attr("title") }.ifBlank { image?.attr("alt").orEmpty() }
             if (title.isBlank()) return@mapNotNull null

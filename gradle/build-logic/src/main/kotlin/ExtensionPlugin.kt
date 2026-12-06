@@ -1,5 +1,6 @@
 import com.android.build.api.artifact.ScopedArtifact
 import com.android.build.api.artifact.SingleArtifact
+import com.android.build.api.attributes.BuildTypeAttr
 import com.android.build.api.dsl.ApplicationExtension
 import com.android.build.api.variant.ApplicationAndroidComponentsExtension
 import com.android.build.api.variant.ScopedArtifacts
@@ -29,6 +30,7 @@ import kotlinx.serialization.json.Json
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.artifacts.type.ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE
+import org.gradle.api.attributes.Usage
 import org.gradle.kotlin.dsl.configure
 import org.gradle.kotlin.dsl.create
 import org.gradle.kotlin.dsl.dependencies
@@ -171,6 +173,11 @@ class ExtensionPlugin : Plugin<Project> {
             isCanBeConsumed = false
             isCanBeResolved = true
             extendsFrom(configurations.getByName("compileOnly"))
+            // Select the compile variant for local Android stub projects.
+            attributes {
+                attribute(BuildTypeAttr.ATTRIBUTE, objects.named(BuildTypeAttr::class.java, "release"))
+                attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage::class.java, Usage.JAVA_API))
+            }
         }
 
         val signingConfig = extensions.getByType(ApplicationExtension::class.java).signingConfigs
@@ -244,7 +251,11 @@ class ExtensionPlugin : Plugin<Project> {
             addProvider("implementation", keiyoushi.theme.map { project(":lib-multisrc:$it") })
             implementation(project(":core"))
             compileOnly(libs.bundles.common)
-            compileOnly(keiyoushi.libVersion.flatMap { if (it == "1.6") libs.tachiyomi.lib.v16 else libs.tachiyomi.lib.v14 })
+            if (providers.gradleProperty("collectionFr.useArchivedApi").orNull == "true") {
+                compileOnly(keiyoushi.libVersion.flatMap { if (it == "1.6") libs.tachiyomi.lib.v16 else libs.tachiyomi.lib.v14 })
+            } else {
+                addProvider("compileOnly", keiyoushi.libVersion.map { project(":stub:v${it.replace(".", "")}") })
+            }
             ksp(project(":compiler"))
         }
 

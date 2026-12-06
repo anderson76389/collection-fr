@@ -40,7 +40,11 @@ class LibraryPlugin : Plugin<Project> {
 
         dependencies {
             compileOnly(libs.bundles.common)
-            compileOnly(libs.tachiyomi.lib.v16)
+            if (providers.gradleProperty("collectionFr.useArchivedApi").orNull == "true") {
+                compileOnly(libs.tachiyomi.lib.v16)
+            } else {
+                compileOnly(project(":stub:v16"))
+            }
             implementation(project(":core"))
         }
     }

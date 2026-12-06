@@ -8,7 +8,9 @@ internal object ScanMangaChapterUrls {
     fun storageUrl(baseUrl: String, absoluteUrl: String): String {
         val base = baseUrl.toHttpUrl()
         val chapter = absoluteUrl.toHttpUrl()
-        val domain = base.topPrivateDomain()
+        // The canonical Scan-Manga host is www.<site-domain> (or the bare domain).
+        // Avoid a public-suffix database lookup for this fixed host alias.
+        val domain = base.host.removePrefix("www.")
         if (chapter.host != base.host && chapter.host != "m.$domain") return absoluteUrl
         // Preserve the existing relative identifier for the two historical hosts.
         return chapter.encodedPath + (chapter.encodedQuery?.let { "?$it" } ?: "")
@@ -18,7 +20,7 @@ internal object ScanMangaChapterUrls {
         val base = baseUrl.toHttpUrl()
         val chapter = base.resolve(storedUrl) ?: throw IOException("Scan-Manga : adresse du chapitre invalide.")
         // Do not rewrite any other explicitly published chapter host.
-        return if (chapter.host == "m.${base.topPrivateDomain()}") {
+        return if (chapter.host == "m.${base.host.removePrefix("www.")}") {
             chapter.newBuilder().host(base.host).build().toString()
         } else {
             chapter.toString()

@@ -15,7 +15,10 @@ class ScanMangaPublicSearchTest {
                 <a href="/123-456/Epee-du-nord.html">Épée du Nord</a>
                 <a href="/456-789/Autre.html">Autre œuvre</a>
                 <a href="/lecture-en-ligne/Chapitre_123.html">Épée chapitre</a>
-                <a href="https://other.example/123-456/Epee.html">Épée</a>""",
+                <a href="https://other.example/123-456/Epee.html">Épée du Nord</a>
+                <a href="https://scan-manga.com.other.example/123-456/Epee.html">Épée du Nord</a>
+                <a href="https://fakescan-manga.com/123-456/Epee.html">Épée du Nord</a>
+                <a href="http://www.scan-manga.com/123-456/Epee.html">Épée du Nord</a>""",
             base,
         )
         val matches = ScanMangaPublicSearch.parse(doc, "epee nord", "scan-manga.com")
@@ -32,6 +35,9 @@ class ScanMangaPublicSearchTest {
         val explicit = "https://reader.scan-manga.com$path"
         assertEquals(explicit, ScanMangaChapterUrls.storageUrl(base, explicit))
         assertEquals(explicit, ScanMangaChapterUrls.resolve(base, explicit))
+        val unrelated = "https://m.scan-manga.com.other.example$path"
+        assertEquals(unrelated, ScanMangaChapterUrls.storageUrl(base, unrelated))
+        assertEquals(unrelated, ScanMangaChapterUrls.resolve(base, unrelated))
         assertEquals(123, ScanMangaChapterUrls.chapterId("$base$path?view=1"))
         assertNull(ScanMangaChapterUrls.chapterId("$base/lecture-en-ligne/invalid.html"))
     }

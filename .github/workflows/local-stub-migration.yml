@@ -1,0 +1,62 @@
+name: Verify local stub migration
+
+on:
+  push:
+    branches: [migration/local-stub-apis]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: collection-fr-local-stub-migration
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out migration candidate
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check out published catalogue (read only)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: repo
+          path: published-reference
+          persist-credentials: false
+      - name: Verify source snapshots and repository integrity
+        run: |
+          (cd vendor/extensions-lib && sha256sum -c SHA256SUMS)
+          python3 .github/scripts/verify_stub_migration.py --sources-only
+          python3 .github/scripts/verify_catalog_integrity.py
+      - name: Configure JDK
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Configure Gradle
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+      - name: Compile local stubs and all 29 candidate APK/JAR pairs
+        run: |
+          set -euo pipefail
+          tasks=(":stub:v14:assembleRelease" ":stub:v16:assembleRelease")
+          for file in src/*/*/build.gradle.kts; do
+            module="${file%/build.gradle.kts}"
+            tasks+=(":${module//\//:}:assembleRelease")
+          done
+          ./gradlew --no-daemon "${tasks[@]}"
+      - name: Compare original ABI and live metadata; reject packaged stubs
+        run: python3 .github/scripts/verify_stub_migration.py --index published-reference/index.json
+      - name: Verify archived API rollback mode
+        run: ./gradlew --no-daemon -PcollectionFr.useArchivedApi=true :src:fr:scanmanga:assembleRelease :src:fr:solarisscans:assembleRelease
+      - name: Upload migration metadata without signing secrets
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: local-stub-migration-metadata
+          path: src/*/*/build/keiyoushi-source-info.json
+          retention-days: 7
+          if-no-files-found: warn
