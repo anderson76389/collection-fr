@@ -72,7 +72,10 @@ abstract class ScanManga :
             if (!ScanMangaCovers.isReference(request.url) || request.url.topPrivateDomain() != domain) {
                 return@addInterceptor chain.proceed(request)
             }
-            val seriesUrl = request.url.newBuilder().fragment(null).build()
+            val seriesUrl = request.url.newBuilder().apply {
+                // Stored Mihon cover references can still contain the retired mobile host.
+                if (request.url.host == "m.$domain") host(baseUrl.toHttpUrl().host)
+            }.fragment(null).build()
             val fallback = ScanMangaCovers.fallback(request.url)
             val cover = try {
                 chain.proceed(GET(seriesUrl.toString(), headers)).use { response ->
@@ -356,11 +359,20 @@ abstract class ScanManga :
     }
 
     private fun dataAPI(data: String, idc: Int): UrlPayload {
-        val payload = data.trim()
+        val raw = data.trim()
+        val payload = if (raw.startsWith("\"")) raw.parseAs<String>().trim() else raw
         check(payload.isNotEmpty()) {
             "Scan-Manga : réponse API lecteur vide, impossible de récupérer les pages."
         }
-        if (payload.startsWith("{") || payload.startsWith("<")) {
+        if (payload.startsWith("{")) {
+            // Some reader responses are already JSON rather than compressed text.
+            return try {
+                payload.parseAs<UrlPayload>()
+            } catch (e: Exception) {
+                throw IOException("Scan-Manga : réponse JSON du lecteur invalide.", e)
+            }
+        }
+        if (payload.startsWith("<")) {
             throw IOException("Scan-Manga : le serveur n'a pas transmis les données du lecteur attendues.")
         }
 

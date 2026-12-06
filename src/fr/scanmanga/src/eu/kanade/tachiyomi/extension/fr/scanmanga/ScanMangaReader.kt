@@ -56,6 +56,10 @@ internal object ScanMangaReader {
                 };
                 const report = function(url, status, body) {
                     try {
+                        const previous = window.__collectionFrReaderResponse;
+                        // Do not discard a real response if a later request is empty.
+                        if (previous && previous.status === 200 && previous.body &&
+                            !(status === 200 && typeof body === "string" && body.trim())) return;
                         window.__collectionFrReaderResponse = {url: url, status: status, body: body};
                     } catch (_) {}
                 };
@@ -94,6 +98,13 @@ internal object ScanMangaReader {
                                     body = this.responseText;
                                 } else if (this.responseType === "json" && this.response != null) {
                                     body = JSON.stringify(this.response);
+                                } else if (this.responseType === "arraybuffer" && this.response) {
+                                    body = new TextDecoder("utf-8").decode(this.response);
+                                } else if (this.responseType === "blob" && this.response) {
+                                    const status = this.status;
+                                    this.response.text().then(text => report(target, status, text))
+                                        .catch(() => report(target, status, ""));
+                                    return;
                                 }
                             } catch (_) {}
                             report(target, this.status, body);
@@ -147,6 +158,10 @@ internal object ScanMangaReader {
                             reject(ChallengeRequired())
                             return@evaluateJs
                         }
+                        if (data.optInt("status") >= 400) {
+                            reject(IOException("Scan-Manga : page du chapitre HTTP " + data.optInt("status")))
+                            return@evaluateJs
+                        }
                         if (data.optBoolean("warning")) {
                             reject(IOException("Scan-Manga : confirmez l'avertissement dans la WebView du chapitre puis réessayez."))
                             return@evaluateJs
@@ -161,6 +176,7 @@ internal object ScanMangaReader {
                         } else {
                             lastState = "API HTTP $code" + if (body.isBlank()) " vide" else ""
                             if (code == 403) reject(ChallengeRequired())
+                            else if (code >= 400) reject(IOException("Scan-Manga : API du lecteur HTTP $code."))
                         }
                     }
                 }
