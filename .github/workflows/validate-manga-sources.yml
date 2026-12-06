@@ -54,7 +54,7 @@ jobs:
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
 
       - name: Check publisher and maintenance syntax
-        run: python3 -m py_compile .github/scripts/publish_index.py .github/scripts/verify_catalog_integrity.py .github/scripts/maintain_github_history.py
+        run: python3 -m py_compile .github/scripts/publish_index.py .github/scripts/verify_catalog_integrity.py .github/scripts/maintain_github_history.py .github/scripts/purge_retired_assets.py .github/scripts/android_source_audit.py
 
       - name: Validate retained modules and pinned logos
         run: python3 .github/scripts/verify_catalog_integrity.py

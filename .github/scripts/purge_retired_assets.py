@@ -5,7 +5,9 @@ Runs after publishing the retained catalogue. Never delete releases, tags, branc
 or other extensions' assets. Fail closed if live or retained rollback assets are missing.
 """
 import re
-from maintain_github_history import api, paginated, read_index, live_assets, ROLLBACK_INDEX
+from maintain_github_history import (
+    api, paginated, read_index, live_assets, retained_extensions, select_upgrade_indexes,
+)
 
 RETIRED_ASSET = re.compile(
     r"(?i)^(?:MAKOFF-|tachiyomi-)(?:(?:all|fr|en|es)\.)?"
@@ -16,9 +18,10 @@ RETIRED_ASSET = re.compile(
 
 
 def main():
-    current = read_index()
-    baseline = read_index(ROLLBACK_INDEX)
     releases = paginated("/releases")
+    previous, current_index, _, _ = select_upgrade_indexes(releases)
+    current = retained_extensions(current_index)
+    baseline = retained_extensions(previous, allow_retired=True)
     live_assets(current, releases)
     live_assets(baseline, releases)
     protected = {url for ext in current + baseline for url in (

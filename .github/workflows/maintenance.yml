@@ -33,7 +33,9 @@ concurrency:
 
 jobs:
   housekeeping:
-    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    # The script itself verifies the newest release and every active download URL.
+    # Run even if a post-publication housekeeping step failed.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

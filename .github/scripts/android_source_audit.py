@@ -68,11 +68,22 @@ def source_screen():
     adb("shell", "am", "start", "-n", ACTIVITY, "-a", "eu.kanade.tachiyomi.SHOW_CATALOGUES")
     time.sleep(4)
     # The update notification must never mask the catalogue being audited.
-    for attempt in range(3):
+    for attempt in range(6):
         state = ui("navigation-" + str(attempt))
         if state is None:
-            break
+            time.sleep(2)
+            continue
         nodes = list(state.iter("node"))
+        # This is a disposable test emulator, not the user's device.
+        # Recover from the launcher ANR that previously masked every source.
+        launcher_anr = any("Pixel Launcher isn't responding" in (n.get("text") or "") for n in nodes)
+        if launcher_anr:
+            close = next((n for n in nodes if n.get("text") == "Close app"), None)
+            if close is not None:
+                tap(close)
+            adb("shell", "am", "start", "-n", ACTIVITY, "-a", "eu.kanade.tachiyomi.SHOW_CATALOGUES")
+            time.sleep(4)
+            continue
         dismiss = next((n for n in nodes if n.get("text") == "Not now"), None)
         if dismiss is not None:
             tap(dismiss)
@@ -82,7 +93,12 @@ def source_screen():
         if browse is not None and not any(n.get("text") == "Sources" for n in nodes):
             tap(browse)
             time.sleep(2)
-        break
+            continue
+        if any(n.get("text") == "Sources" for n in nodes):
+            return True
+        adb("shell", "am", "start", "-n", ACTIVITY, "-a", "eu.kanade.tachiyomi.SHOW_CATALOGUES")
+        time.sleep(3)
+    return False
 
 
 def main():
@@ -190,7 +206,9 @@ def main():
         try:
             (OUT / (slug + "-start-log.txt")).write_text(adb("logcat", "-d", "-v", "threadtime", timeout=30))
             names = {s["name"] for s in ext["sources"] if s["language"] in ("fr", "all")}
-            source_screen()
+            if not source_screen():
+                result["status"] = "test_environment_navigation_failed"
+                continue
             found = None
             for step in range(8):
                 state = ui(slug + "-sources-" + str(step))
