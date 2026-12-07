@@ -226,7 +226,7 @@ internal object ScanMangaReader {
             }
         } catch (e: WebViewTimeoutException) {
             throw IOException("Scan-Manga : aucune réponse du lecteur ($lastState). Vérifiez l'accès dans la WebView.", e)
-         finally {
+        } finally {
             withContext(NonCancellable + Dispatchers.Main) {
                 runCatching { restoreHeaders?.invoke() }
                     .onFailure { Log.w("CollectionFrScanManga", "Could not restore WebView compatibility setting", it) }
