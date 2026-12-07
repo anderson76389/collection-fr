@@ -7,7 +7,7 @@ plugins {
 
 keiyoushi {
     name = "Scan-Manga"
-    versionCode = 50
+    versionCode = 51
     contentWarning = ContentWarning.NSFW
     libVersion = "1.4"
 

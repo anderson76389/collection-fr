@@ -27,6 +27,24 @@ internal object ScanMangaChapterUrls {
         }
     }
 
+    // Only the two historical hosts are equivalent. Never guess a different chapter
+    // or retry a refused reader API request on another server.
+    fun alternateChapterUrl(url: String): String? {
+        val chapter = url.toHttpUrlOrNull() ?: return null
+        if (chapter.scheme != "https" || chapter.port != 443 ||
+            chapter.username.isNotEmpty() || chapter.password.isNotEmpty() ||
+            !chapter.encodedPath.startsWith("/lecture-en-ligne/") || chapterId(url) == null
+        ) {
+            return null
+        }
+        val host = when (chapter.host) {
+            "www.scan-manga.com" -> "m.scan-manga.com"
+            "m.scan-manga.com" -> "www.scan-manga.com"
+            else -> return null
+        }
+        return chapter.newBuilder().host(host).build().toString()
+    }
+
     fun chapterId(url: String): Int? = url.toHttpUrlOrNull()?.pathSegments?.lastOrNull()
         ?.substringAfterLast('_')?.substringBefore('.')?.toIntOrNull()
 }

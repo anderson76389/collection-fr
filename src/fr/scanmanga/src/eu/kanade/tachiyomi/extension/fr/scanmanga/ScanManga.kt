@@ -417,7 +417,7 @@ abstract class ScanManga :
     private fun fetchPagesFromSiteReader(chapterUrl: String): List<Page> {
         val chapterId = ScanMangaChapterUrls.chapterId(chapterUrl)
             ?: throw IllegalStateException("Scan-Manga : identifiant du chapitre introuvable.")
-        val payload = try {
+        val captured = try {
             ScanMangaReader.capture(chapterUrl, chapterId, readerUserAgent)
         } catch (e: ScanMangaReader.ChallengeRequired) {
             throw IOException(
@@ -426,8 +426,8 @@ abstract class ScanManga :
             )
         }
         // Decode the original response returned to the site's chapter reader.
-        return dataAPI(payload, chapterId).generateImageUrls().map { (index, url) ->
-            Page(index, url = chapterUrl, imageUrl = url)
+        return dataAPI(captured.body, chapterId).generateImageUrls().map { (index, url) ->
+            Page(index, url = captured.chapterUrl, imageUrl = url)
         }.also { check(it.isNotEmpty()) { "Scan-Manga : aucune page disponible." } }
     }
 

@@ -27,6 +27,22 @@ class ScanMangaPublicSearchTest {
     }
 
     @Test
+    fun alternateChapterAddressPreservesExactPathQueryAndChapterId() {
+        val path = "/lecture-en-ligne/Example_123.html?view=1"
+        val desktop = "$base$path"
+        val mobile = "https://m.scan-manga.com$path"
+        assertEquals(mobile, ScanMangaChapterUrls.alternateChapterUrl(desktop))
+        assertEquals(desktop, ScanMangaChapterUrls.alternateChapterUrl(mobile))
+        assertEquals(123, ScanMangaChapterUrls.chapterId(mobile))
+        assertNull(ScanMangaChapterUrls.alternateChapterUrl("https://reader.scan-manga.com$path"))
+        assertNull(ScanMangaChapterUrls.alternateChapterUrl("https://www.scan-manga.com.other.example$path"))
+        assertNull(ScanMangaChapterUrls.alternateChapterUrl("http://www.scan-manga.com$path"))
+        assertNull(ScanMangaChapterUrls.alternateChapterUrl("https://www.scan-manga.com:8443$path"))
+        assertNull(ScanMangaChapterUrls.alternateChapterUrl("$base/123-456/Example.html"))
+        assertNull(ScanMangaChapterUrls.alternateChapterUrl("$base/lecture-en-ligne/invalid.html"))
+    }
+
+    @Test
     fun chapterAddressesPreserveLegacyIdsAndExplicitHosts() {
         val path = "/lecture-en-ligne/Example_123.html"
         assertEquals(path, ScanMangaChapterUrls.storageUrl(base, "https://m.scan-manga.com$path"))

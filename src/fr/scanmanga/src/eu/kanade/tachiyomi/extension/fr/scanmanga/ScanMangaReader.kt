@@ -11,7 +11,9 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -22,21 +24,42 @@ import kotlin.time.Duration.Companion.seconds
 internal object ScanMangaReader {
     class ChallengeRequired : Exception("Cloudflare demande une vérification dans la WebView.")
 
+    private class ChapterNotFound(val url: String) : IOException("Scan-Manga : page du chapitre HTTP 404 ($url).")
+
+    data class CapturedResponse(val body: String, val chapterUrl: String)
+
     private val readerSlot = Semaphore(1)
 
-    fun capture(chapterUrl: String, chapterId: Int, userAgent: String): String {
+    fun capture(chapterUrl: String, chapterId: Int, userAgent: String): CapturedResponse {
         check(Looper.myLooper() != Looper.getMainLooper()) {
             "Le lecteur Scan-Manga ne doit pas bloquer le fil principal Android."
         }
         if (!readerSlot.tryAcquire(3, TimeUnit.SECONDS)) throw IOException("Scan-Manga : un autre chapitre est en cours de chargement.")
         return try {
-            runBlocking { captureResponse(chapterUrl, chapterId, userAgent) }
+            runBlocking {
+                val deadline = System.nanoTime() + 30.seconds.inWholeNanoseconds
+                try {
+                    captureResponse(chapterUrl, chapterId, userAgent, 30.seconds)
+                } catch (e: ChapterNotFound) {
+                    val alternate = ScanMangaChapterUrls.alternateChapterUrl(chapterUrl) ?: throw e
+                    // A redirect may already have reached the alternate host.
+                    if (e.url.toHttpUrlOrNull()?.host == alternate.toHttpUrl().host) throw e
+                    val remaining = (deadline - System.nanoTime()).nanoseconds
+                    if (remaining <= Duration.ZERO) throw e
+                    captureResponse(alternate, chapterId, userAgent, remaining)
+                }
+            }
         } finally {
             readerSlot.release()
         }
     }
 
-    private suspend fun captureResponse(chapterUrl: String, chapterId: Int, userAgent: String): String {
+    private suspend fun captureResponse(
+        chapterUrl: String,
+        chapterId: Int,
+        userAgent: String,
+        timeout: Duration,
+    ): CapturedResponse {
         val domain = chapterUrl.toHttpUrl().topPrivateDomain() ?: throw IOException("Domaine Scan-Manga invalide.")
         val expectedHost = "bqj.$domain"
         val expectedPath = "/lel/$chapterId.json"
@@ -117,7 +140,7 @@ internal object ScanMangaReader {
 
         var lastState = "navigation"
         return try {
-            runWebView<String>(timeout = 30.seconds) {
+            runWebView<CapturedResponse>(timeout = timeout) {
                 javaScriptEnabled = true
                 domStorageEnabled = true
                 blockImages = false
@@ -158,6 +181,10 @@ internal object ScanMangaReader {
                             reject(ChallengeRequired())
                             return@evaluateJs
                         }
+                        if (data.optInt("status") == 404) {
+                            reject(ChapterNotFound(currentUrl.toString()))
+                            return@evaluateJs
+                        }
                         if (data.optInt("status") >= 400) {
                             reject(IOException("Scan-Manga : page du chapitre HTTP " + data.optInt("status")))
                             return@evaluateJs
@@ -172,7 +199,7 @@ internal object ScanMangaReader {
                         val code = response.optInt("status")
                         val body = response.optString("body")
                         if (code == 200 && body.isNotBlank()) {
-                            resolve(body)
+                            resolve(CapturedResponse(body, currentUrl.toString()))
                         } else {
                             lastState = "API HTTP $code" + if (body.isBlank()) " vide" else ""
                             if (code == 403) {
