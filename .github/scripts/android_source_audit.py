@@ -333,6 +333,19 @@ def main():
                         node = find(tree, description=label)
                     if node is not None:
                         return node
+                if LOCAL_DEBUG:
+                    # Tap the chapter title itself instead of an Unread marker's
+                    # ancestor, whose bounds may cover a larger Compose container.
+                    for node in tree.iter("node"):
+                        label = node.get("text", "")
+                        if not re.match(r"^(?:Chapitre|Ch\.|Chapter)\s*[\d#]", label, re.I):
+                            continue
+                        bounds = re.findall(r"\d+", node.get("bounds", ""))
+                        if len(bounds) != 4:
+                            continue
+                        x1, y1, x2, y2 = map(int, bounds)
+                        if x2 > x1 and y2 > y1:
+                            return node
                 parents = {child: parent for parent in tree.iter() for child in parent}
                 for node in tree.iter("node"):
                     text = node.get("text", "")
@@ -390,8 +403,30 @@ def main():
             result["sample_chapter"] = start.get("text") or start.get("content-desc") or "chapter row"
             (OUT / (slug + "-before-reader.txt")).write_text(adb("logcat", "-d", "-v", "threadtime", timeout=30))
             adb("logcat", "-c")
+            if LOCAL_DEBUG:
+                print("CANDIDATE_CHAPTER_TARGET", json.dumps({
+                    "text": start.get("text"), "description": start.get("content-desc"),
+                    "bounds": start.get("bounds"),
+                }), flush=True)
             tap(start)
-            time.sleep(55)
+            if LOCAL_DEBUG:
+                # Record immediate navigation and errors before the reader can close.
+                for delay in (2, 8, 15, 30):
+                    time.sleep(delay)
+                    activity = adb("shell", "dumpsys", "activity", "activities", check=False)
+                    resumed_now = [line.strip() for line in activity.splitlines()
+                                   if "mResumedActivity" in line or "topResumedActivity" in line]
+                    print("CANDIDATE_ACTIVITY", json.dumps(resumed_now[-3:]), flush=True)
+                    ui(slug + "-reader-after-" + str(delay), screenshot=True)
+                    logs_now = adb("logcat", "-d", "-v", "threadtime", timeout=30)
+                    (OUT / (slug + "-reader-after-" + str(delay) + ".txt")).write_text(logs_now)
+                    for line in logs_now.splitlines():
+                        if ("CollectionFrScanManga" in line
+                                or ("ReaderActivity" in line and ("Exception" in line or "Error" in line or "START" in line))
+                                or ("AndroidRuntime" in line and "FATAL EXCEPTION" in line)):
+                            print("CANDIDATE_EARLY_LOG", line, flush=True)
+            else:
+                time.sleep(55)
             state = ui(slug + "-reader-initial")
             prompt = find(state, text="Got it")
             if prompt is not None:
