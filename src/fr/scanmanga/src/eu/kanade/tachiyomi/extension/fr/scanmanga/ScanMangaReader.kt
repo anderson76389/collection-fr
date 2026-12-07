@@ -1,10 +1,15 @@
 package eu.kanade.tachiyomi.extension.fr.scanmanga
 
 import android.os.Looper
+import android.util.Log
+import keiyoushi.utils.NativeWebViewApi
 import keiyoushi.utils.WebViewTimeoutException
 import keiyoushi.utils.parseAs
 import keiyoushi.utils.runWebView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
@@ -18,8 +23,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Observe the ordinary chapter navigation using the same lifecycle-managed WebView
- * helper as other sources. No custom Chromium header overrides, request replays
- * or required Chromium version. A refused response still requires user verification.
+ * helper as other sources. Keep the source-local WebView compatibility settings
+ * separate from shared core. A refused response still requires user verification.
  */
 internal object ScanMangaReader {
     class ChallengeRequired : Exception("Cloudflare demande une vérification dans la WebView.")
@@ -54,6 +59,7 @@ internal object ScanMangaReader {
         }
     }
 
+    @OptIn(NativeWebViewApi::class)
     private suspend fun captureResponse(
         chapterUrl: String,
         chapterId: Int,
@@ -139,6 +145,7 @@ internal object ScanMangaReader {
         """.trimIndent()
 
         var lastState = "navigation"
+        var restoreHeaders: (() -> Unit)? = null
         return try {
             runWebView<CapturedResponse>(timeout = timeout) {
                 javaScriptEnabled = true
@@ -147,6 +154,11 @@ internal object ScanMangaReader {
                 // Keep the installed browser's real user agent; no invented browser identity.
                 if (this.userAgent != userAgent) this.userAgent = userAgent
                 val origins = setOf("https://$domain", "https://*.$domain")
+                withNativeWebView { view ->
+                    restoreHeaders = runCatching { ScanMangaWebViewCompat.configure(view, domain) }
+                        .onFailure { Log.w("CollectionFrScanManga", "WebView compatibility unavailable", it) }
+                        .getOrNull()
+                }
                 runCatching { injectAtDocumentStart(hook, origins) }
                     .onFailure { onPageStarted { evaluateJs(hook) } }
                 onPageFinished { evaluateJs(hook) }
@@ -214,6 +226,11 @@ internal object ScanMangaReader {
             }
         } catch (e: WebViewTimeoutException) {
             throw IOException("Scan-Manga : aucune réponse du lecteur ($lastState). Vérifiez l'accès dans la WebView.", e)
+         finally {
+            withContext(NonCancellable + Dispatchers.Main) {
+                runCatching { restoreHeaders?.invoke() }
+                    .onFailure { Log.w("CollectionFrScanManga", "Could not restore WebView compatibility setting", it) }
+            }
         }
     }
 }

@@ -1,0 +1,63 @@
+name: Scan-Manga isolated runtime regression
+
+on:
+  push:
+    branches: [fix/scanmanga-reader-regression-20261207]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scanmanga-isolated-runtime
+  cancel-in-progress: true
+
+jobs:
+  scanmanga:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+      - name: Compile and test only Scan-Manga (debug signing)
+        run: |
+          python3 -m py_compile .github/scripts/android_source_audit.py
+          ./gradlew --no-daemon :src:fr:scanmanga:testDebugUnitTest :src:fr:scanmanga:assembleRelease :src:fr:scanmanga:lintRelease
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Exercise candidate in fresh Mihon
+        env:
+          SOURCE_AUDIT_LIMIT: "1"
+          SOURCE_AUDIT_ONLY: "scanmanga"
+          SOURCE_AUDIT_LOCAL_DEBUG: "1"
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          ram-size: 3072M
+          disk-size: 6000M
+          disable-animations: true
+          script: python .github/scripts/android_source_audit.py
+      - name: Preserve candidate runtime evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: scanmanga-isolated-runtime
+          path: |
+            android-audit/result.json
+            android-audit/scanmanga-*.png
+            android-audit/scanmanga-*.xml
+            android-audit/scanmanga-*.txt
+          retention-days: 7
+          if-no-files-found: warn
