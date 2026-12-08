@@ -27,6 +27,17 @@ class ScanMangaPublicSearchTest {
     }
 
     @Test
+    fun pageListRequestMustTargetTheExactSiteAndChapter() {
+        val endpoint = "https://bqj.scan-manga.com/lel/123.json"
+        assertEquals(true, ScanMangaChapterUrls.isReaderEndpoint(endpoint, 123))
+        assertEquals(false, ScanMangaChapterUrls.isReaderEndpoint(endpoint, 124))
+        assertEquals(false, ScanMangaChapterUrls.isReaderEndpoint("http://bqj.scan-manga.com/lel/123.json", 123))
+        assertEquals(false, ScanMangaChapterUrls.isReaderEndpoint("https://bqj.scan-manga.com.example.org/lel/123.json", 123))
+        assertEquals(false, ScanMangaChapterUrls.isReaderEndpoint("https://bqj.scan-manga.com:8443/lel/123.json", 123))
+        assertEquals(false, ScanMangaChapterUrls.isReaderEndpoint("https://user@bqj.scan-manga.com/lel/123.json", 123))
+    }
+
+    @Test
     fun alternateChapterAddressPreservesExactPathQueryAndChapterId() {
         val path = "/lecture-en-ligne/Example_123.html?view=1"
         val desktop = "$base$path"

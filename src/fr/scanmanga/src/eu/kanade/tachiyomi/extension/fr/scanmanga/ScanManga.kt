@@ -412,7 +412,7 @@ abstract class ScanManga :
             throw IOException("Ce chapitre est hébergé sur ${chapterHost.host}, en dehors de Scan-Manga.")
         }
         fetchPagesFromSiteReader(chapterUrl)
-    }.subscribeOn(Schedulers.io()).timeout(38, TimeUnit.SECONDS)
+    }.subscribeOn(Schedulers.io()).timeout(60, TimeUnit.SECONDS)
 
     private fun fetchPagesFromSiteReader(chapterUrl: String): List<Page> {
         val chapterId = ScanMangaChapterUrls.chapterId(chapterUrl)
