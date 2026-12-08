@@ -534,27 +534,6 @@
         ]
       },
       {
-        "name": "Scan-Manga",
-        "packageName": "eu.kanade.tachiyomi.extension.fr.scanmanga",
-        "resources": {
-          "apkUrl": "https://github.com/anderson76389/collection-fr/releases/download/dc90414/MAKOFF-scanmanga-v1.4.52.apk",
-          "iconUrl": "https://raw.githubusercontent.com/anderson76389/collection-fr/main/assets/source-logos/scanmanga-icon.png?v=47994113264",
-          "jarUrl": "https://github.com/anderson76389/collection-fr/releases/download/dc90414/MAKOFF-fr.scanmanga-v1.4.52.jar"
-        },
-        "extensionLib": "1.4",
-        "versionCode": "104052",
-        "versionName": "1.4.52",
-        "contentWarning": "CONTENT_WARNING_NSFW",
-        "sources": [
-          {
-            "id": "2062108502806113139",
-            "name": "Scan-Manga",
-            "language": "fr",
-            "homeUrl": "https://www.scan-manga.com"
-          }
-        ]
-      },
-      {
         "name": "Scan Reader",
         "packageName": "eu.kanade.tachiyomi.extension.fr.scanreader",
         "resources": {
