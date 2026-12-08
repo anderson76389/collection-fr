@@ -82,12 +82,18 @@ internal object ScanMangaReader {
                 const original = window.fetch;
                 if (!original) return;
                 window.fetch = function(input, init) {
-                    const request = new Request(input, init);
-                    const url = new URL(request.url);
-                    if (url.protocol !== "https:" || url.host !== "$expectedHost" ||
-                        url.pathname !== "$expectedPath" || request.method !== "POST") {
+                    let url;
+                    try {
+                        url = new URL(String((input && input.url) || input), location.href);
+                    } catch (_) {
                         return original.apply(this, arguments);
                     }
+                    const method = String((init && init.method) || (input && input.method) || "GET").toUpperCase();
+                    if (url.protocol !== "https:" || url.host !== "$expectedHost" ||
+                        url.pathname !== "$expectedPath" || method !== "POST") {
+                        return original.apply(this, arguments);
+                    }
+                    const request = new Request(input, init);
                     // Capture the normal request before it is sent, not a replay of a refusal.
                     request.text().then(function(body) {
                         const headers = {};
