@@ -22,9 +22,10 @@ import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Observe the ordinary chapter navigation using the same lifecycle-managed WebView
- * helper as other sources. Keep the source-local WebView compatibility settings
- * separate from shared core. A refused response still requires user verification.
+ * Keep the site's chapter navigation and its page-list request separate.
+ * Adapted from the public Scan-Manga reader compatibility change in
+ * keiyoushi/extensions-source#20985; all implementation lives in this extension.
+ * A challenge, access refusal or age warning must be handled by the user/site.
  */
 internal object ScanMangaReader {
     class ChallengeRequired : Exception("Cloudflare demande une vérification dans la WebView.")
@@ -33,131 +34,88 @@ internal object ScanMangaReader {
 
     data class CapturedResponse(val body: String, val chapterUrl: String)
 
+    private data class ReaderCall(val url: String, val headers: JSONObject, val body: String, val chapterUrl: String)
+
+    private const val TAG = "CollectionFrScanManga"
     private val readerSlot = Semaphore(1)
 
     fun capture(chapterUrl: String, chapterId: Int, userAgent: String): CapturedResponse {
-        check(Looper.myLooper() != Looper.getMainLooper()) {
-            "Le lecteur Scan-Manga ne doit pas bloquer le fil principal Android."
-        }
+        check(Looper.myLooper() != Looper.getMainLooper())
         if (!readerSlot.tryAcquire(3, TimeUnit.SECONDS)) throw IOException("Scan-Manga : un autre chapitre est en cours de chargement.")
         return try {
             runBlocking {
                 val deadline = System.nanoTime() + 30.seconds.inWholeNanoseconds
-                try {
-                    captureResponse(chapterUrl, chapterId, userAgent, 30.seconds)
+                val call = try {
+                    captureCall(chapterUrl, chapterId, userAgent, 30.seconds)
                 } catch (e: ChapterNotFound) {
                     val alternate = ScanMangaChapterUrls.alternateChapterUrl(chapterUrl) ?: throw e
-                    // A redirect may already have reached the alternate host.
                     if (e.url.toHttpUrlOrNull()?.host == alternate.toHttpUrl().host) throw e
                     val remaining = (deadline - System.nanoTime()).nanoseconds
                     if (remaining <= Duration.ZERO) throw e
-                    captureResponse(alternate, chapterId, userAgent, remaining)
+                    captureCall(alternate, chapterId, userAgent, remaining)
                 }
+                CapturedResponse(sendCall(call, chapterId, userAgent), call.chapterUrl)
             }
+        } catch (e: Exception) {
+            Log.w(TAG, "Reader failed: " + e.javaClass.simpleName + ": " + e.message)
+            throw e
         } finally {
             readerSlot.release()
         }
     }
 
     @OptIn(NativeWebViewApi::class)
-    private suspend fun captureResponse(
+    private suspend fun captureCall(
         chapterUrl: String,
         chapterId: Int,
         userAgent: String,
         timeout: Duration,
-    ): CapturedResponse {
-        val domain = chapterUrl.toHttpUrl().topPrivateDomain() ?: throw IOException("Domaine Scan-Manga invalide.")
+    ): ReaderCall {
+        val domain = chapterUrl.toHttpUrl().topPrivateDomain()
+        check(domain == "scan-manga.com")
         val expectedHost = "bqj.$domain"
         val expectedPath = "/lel/$chapterId.json"
         val hook = """
             (function () {
                 if (window.__collectionFrReaderObserver) return;
                 window.__collectionFrReaderObserver = true;
-                const matches = function(input) {
-                    try {
-                        const url = new URL(String((input && input.url) || input), location.href);
-                        return url.protocol === "https:" &&
-                            url.host === "$expectedHost" &&
-                            url.pathname === "$expectedPath" ? url.href : null;
-                    } catch (_) {
-                        return null;
+                const original = window.fetch;
+                if (!original) return;
+                window.fetch = function(input, init) {
+                    const request = new Request(input, init);
+                    const url = new URL(request.url);
+                    if (url.protocol !== "https:" || url.host !== "$expectedHost" ||
+                        url.pathname !== "$expectedPath" || request.method !== "POST") {
+                        return original.apply(this, arguments);
                     }
-                };
-                const report = function(url, status, body) {
-                    try {
-                        const previous = window.__collectionFrReaderResponse;
-                        // Do not discard a real response if a later request is empty.
-                        if (previous && previous.status === 200 && previous.body &&
-                            !(status === 200 && typeof body === "string" && body.trim())) return;
-                        window.__collectionFrReaderResponse = {url: url, status: status, body: body};
-                    } catch (_) {}
-                };
-                const originalFetch = window.fetch;
-                if (originalFetch) {
-                    window.fetch = function(input, init) {
-                        const target = matches(input);
-                        const pending = originalFetch.apply(this, arguments);
-                        if (!target) return pending;
-                        // Observe a clone, leaving the site's original response and credentials intact.
-                        pending.then(function(response) {
-                            response.clone().text()
-                                .then(body => report(target, response.status, body))
-                                .catch(() => report(target, response.status, ""));
-                        }, function() {
-                            report(target, 0, "");
+                    // Capture the normal request before it is sent, not a replay of a refusal.
+                    request.text().then(function(body) {
+                        const headers = {};
+                        ["accept", "content-type", "source", "token", "x-requested-with"].forEach(function(name) {
+                            if (request.headers.has(name)) headers[name] = request.headers.get(name);
                         });
-                        return pending;
-                    };
-                }
-                const originalOpen = XMLHttpRequest.prototype.open;
-                const originalSend = XMLHttpRequest.prototype.send;
-                const requests = new WeakMap();
-                XMLHttpRequest.prototype.open = function(method, url) {
-                    const result = originalOpen.apply(this, arguments);
-                    requests.set(this, matches(url));
-                    return result;
-                };
-                XMLHttpRequest.prototype.send = function() {
-                    const target = requests.get(this);
-                    if (target) {
-                        this.addEventListener("loadend", function() {
-                            let body = "";
-                            try {
-                                if (!this.responseType || this.responseType === "text") {
-                                    body = this.responseText;
-                                } else if (this.responseType === "json" && this.response != null) {
-                                    body = JSON.stringify(this.response);
-                                } else if (this.responseType === "arraybuffer" && this.response) {
-                                    body = new TextDecoder("utf-8").decode(this.response);
-                                } else if (this.responseType === "blob" && this.response) {
-                                    const status = this.status;
-                                    this.response.text().then(text => report(target, status, text))
-                                        .catch(() => report(target, status, ""));
-                                    return;
-                                }
-                            } catch (_) {}
-                            report(target, this.status, body);
-                        }, {once: true});
-                    }
-                    return originalSend.apply(this, arguments);
+                        window.__collectionFrReaderCall = {url: request.url, headers: headers, body: body};
+                    }).catch(function() {
+                        window.__collectionFrReaderCaptureFailed = true;
+                    });
+                    return new Promise(function() {});
                 };
             })();
         """.trimIndent()
-
         var lastState = "navigation"
         var restoreHeaders: (() -> Unit)? = null
         return try {
-            runWebView<CapturedResponse>(timeout = timeout) {
+            runWebView<ReaderCall>(timeout = timeout) {
                 javaScriptEnabled = true
                 domStorageEnabled = true
                 blockImages = false
-                // Keep the installed browser's real user agent; no invented browser identity.
                 if (this.userAgent != userAgent) this.userAgent = userAgent
                 val origins = setOf("https://$domain", "https://*.$domain")
                 withNativeWebView { view ->
                     restoreHeaders = runCatching { ScanMangaWebViewCompat.configure(view, domain) }
-                        .onFailure { Log.w("CollectionFrScanManga", "WebView compatibility unavailable", it) }
+                        .onFailure { Log.w(TAG, "WebView compatibility unavailable", it) }
                         .getOrNull()
+                    Log.i(TAG, "Chapter WebView compatibility configured: " + (restoreHeaders != null))
                 }
                 runCatching { injectAtDocumentStart(hook, origins) }
                     .onFailure { onPageStarted { evaluateJs(hook) } }
@@ -179,7 +137,8 @@ internal object ScanMangaReader {
                                 status: performance.getEntriesByType('navigation')[0]?.responseStatus || 0,
                                 challenge: !!window._cf_chl_opt || !!document.querySelector('#challenge-form'),
                                 warning: !!button,
-                                response: window.__collectionFrReaderResponse || null
+                                failed: !!window.__collectionFrReaderCaptureFailed,
+                                call: window.__collectionFrReaderCall || null
                             });
                         })();""",
                     ) { result ->
@@ -189,48 +148,130 @@ internal object ScanMangaReader {
                         val currentUrl = data.optString("url").toHttpUrlOrNull() ?: return@evaluateJs
                         if (currentUrl.topPrivateDomain() != domain) return@evaluateJs
                         lastState = data.optString("ready")
-                        if (data.optBoolean("challenge") || data.optInt("status") == 403) {
+                        val status = data.optInt("status")
+                        if (data.optBoolean("challenge") || status == 403) {
                             reject(ChallengeRequired())
                             return@evaluateJs
                         }
-                        if (data.optInt("status") == 404) {
+                        if (status == 404) {
                             reject(ChapterNotFound(currentUrl.toString()))
                             return@evaluateJs
                         }
-                        if (data.optInt("status") >= 400) {
-                            reject(IOException("Scan-Manga : page du chapitre HTTP " + data.optInt("status")))
+                        if (status >= 400) {
+                            reject(IOException("Scan-Manga : page du chapitre HTTP $status."))
                             return@evaluateJs
                         }
                         if (data.optBoolean("warning")) {
                             reject(IOException("Scan-Manga : confirmez l'avertissement dans la WebView du chapitre puis réessayez."))
                             return@evaluateJs
                         }
-                        val response = data.optJSONObject("response") ?: return@evaluateJs
-                        val url = response.optString("url").toHttpUrlOrNull() ?: return@evaluateJs
-                        if (url.scheme != "https" || url.host != expectedHost || url.encodedPath != expectedPath) return@evaluateJs
-                        val code = response.optInt("status")
-                        val body = response.optString("body")
-                        if (code == 200 && body.isNotBlank()) {
-                            resolve(CapturedResponse(body, currentUrl.toString()))
-                        } else {
-                            lastState = "API HTTP $code" + if (body.isBlank()) " vide" else ""
-                            if (code == 403) {
-                                reject(ChallengeRequired())
-                            } else if (code >= 400) {
-                                reject(IOException("Scan-Manga : API du lecteur HTTP $code."))
-                            }
+                        if (data.optBoolean("failed")) {
+                            reject(IOException("Scan-Manga : requête du lecteur illisible."))
+                            return@evaluateJs
                         }
+                        val call = data.optJSONObject("call") ?: return@evaluateJs
+                        val url = call.optString("url")
+                        val body = call.optString("body")
+                        if (!ScanMangaChapterUrls.isReaderEndpoint(url, chapterId) ||
+                            ScanMangaChapterUrls.chapterId(currentUrl.toString()) != chapterId ||
+                            body.isBlank() || body.length > 65536
+                        ) {
+                            reject(IOException("Scan-Manga : requête du lecteur invalide."))
+                            return@evaluateJs
+                        }
+                        val headers = JSONObject()
+                        val original = call.optJSONObject("headers") ?: JSONObject()
+                        for (name in listOf("accept", "content-type", "source", "token", "x-requested-with")) {
+                            if (original.has(name)) headers.put(name, original.getString(name))
+                        }
+                        Log.i(TAG, "Chapter navigation succeeded; page-list request captured")
+                        resolve(ReaderCall(url, headers, body, currentUrl.toString()))
                     }
                 }
+                Log.i(TAG, "Opening chapter " + chapterId + " on " + chapterUrl.toHttpUrl().host)
                 loadUrl(chapterUrl)
             }
         } catch (e: WebViewTimeoutException) {
-            throw IOException("Scan-Manga : aucune réponse du lecteur ($lastState). Vérifiez l'accès dans la WebView.", e)
+            throw IOException("Scan-Manga : aucune requête du lecteur ($lastState). Vérifiez l'accès dans la WebView.", e)
         } finally {
             withContext(NonCancellable + Dispatchers.Main) {
                 runCatching { restoreHeaders?.invoke() }
-                    .onFailure { Log.w("CollectionFrScanManga", "Could not restore WebView compatibility setting", it) }
+                    .onFailure { Log.w(TAG, "Could not restore WebView compatibility setting", it) }
             }
+        }
+    }
+
+    private suspend fun sendCall(call: ReaderCall, chapterId: Int, userAgent: String): String {
+        check(ScanMangaChapterUrls.isReaderEndpoint(call.url, chapterId))
+        val apiOrigin = "https://bqj.scan-manga.com"
+        val request = JSONObject()
+            .put("url", call.url)
+            .put("headers", call.headers)
+            .put("body", call.body)
+        var started = false
+        var reading = false
+        return try {
+            runWebView<String>(timeout = 22.seconds) {
+                if (this.userAgent != userAgent) this.userAgent = userAgent
+                blockImages = true
+                onReceivedError { resource, error ->
+                    if (resource.isForMainFrame) reject(IOException("Scan-Manga : " + error.description))
+                }
+                poll(500.milliseconds) {
+                    if (reading) return@poll
+                    reading = true
+                    evaluateJs(
+                        """(function() {
+                            return JSON.stringify({
+                                origin: location.origin,
+                                ready: document.readyState,
+                                challenge: !!window._cf_chl_opt || !!document.querySelector('#challenge-form'),
+                                response: window.__collectionFrReaderReply || null
+                            });
+                        })();""",
+                    ) { result ->
+                        reading = false
+                        val snapshot = result.parseAs<String?>() ?: return@evaluateJs
+                        val state = JSONObject(snapshot)
+                        if (state.optBoolean("challenge")) {
+                            reject(ChallengeRequired())
+                            return@evaluateJs
+                        }
+                        if (state.optString("origin") != apiOrigin || state.optString("ready") != "complete") return@evaluateJs
+                        if (!started) {
+                            started = true
+                            evaluateJs(
+                                """
+                                ((call) => {
+                                    fetch(call.url, {
+                                        method: "POST",
+                                        headers: {...call.headers, "X-Requested-With": "XMLHttpRequest"},
+                                        body: call.body,
+                                        credentials: "omit",
+                                        redirect: "error"
+                                    }).then(response => response.text().then(body => ({status: response.status, body})))
+                                    .catch(() => ({status: 0, body: ""}))
+                                    .then(reply => { window.__collectionFrReaderReply = reply; });
+                                })($request);
+                                """.trimIndent(),
+                            )
+                        }
+                        val reply = state.optJSONObject("response") ?: return@evaluateJs
+                        val status = reply.optInt("status")
+                        val body = reply.optString("body")
+                        Log.i(TAG, "Page-list API status: $status; nonempty: " + body.isNotBlank())
+                        when {
+                            status == 403 -> reject(ChallengeRequired())
+                            status != 200 -> reject(IOException("Scan-Manga : API du lecteur HTTP $status."))
+                            body.isBlank() -> reject(IOException("Scan-Manga : réponse API du lecteur vide."))
+                            else -> resolve(body)
+                        }
+                    }
+                }
+                loadUrl("$apiOrigin/")
+            }
+        } catch (e: WebViewTimeoutException) {
+            throw IOException("Scan-Manga : délai de réponse de l'API du lecteur dépassé.", e)
         }
     }
 }

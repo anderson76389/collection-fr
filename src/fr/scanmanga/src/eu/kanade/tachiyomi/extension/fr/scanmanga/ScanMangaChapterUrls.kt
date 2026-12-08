@@ -45,6 +45,13 @@ internal object ScanMangaChapterUrls {
         return chapter.newBuilder().host(host).build().toString()
     }
 
+    fun isReaderEndpoint(url: String, chapterId: Int): Boolean {
+        val endpoint = url.toHttpUrlOrNull() ?: return false
+        return endpoint.scheme == "https" && endpoint.host == "bqj.scan-manga.com" &&
+            endpoint.port == 443 && endpoint.username.isEmpty() && endpoint.password.isEmpty() &&
+            endpoint.encodedPath == "/lel/$chapterId.json"
+    }
+
     fun chapterId(url: String): Int? = url.toHttpUrlOrNull()?.pathSegments?.lastOrNull()
         ?.substringAfterLast('_')?.substringBefore('.')?.toIntOrNull()
 }
