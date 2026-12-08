@@ -19,7 +19,7 @@ TOKEN = os.environ["GH_TOKEN"]
 DRY_RUN = os.environ.get("MAINTENANCE_DRY_RUN", "true").lower() not in ("0", "no", "false")
 PRUNE_ACTIONS = os.environ.get("MAINTENANCE_PRUNE_ACTIONS", "false").lower() in ("1", "yes", "true")
 KEEP_RELEASES = 4
-RETIRED = {"eu.kanade.tachiyomi.extension.all.manhuarm", "eu.kanade.tachiyomi.extension.fr.manhuarm"}
+RETIRED = {"eu.kanade.tachiyomi.extension.all.manhuarm", "eu.kanade.tachiyomi.extension.fr.manhuarm", "eu.kanade.tachiyomi.extension.fr.scanmanga"}
 RUN_ID = int(os.environ.get("GITHUB_RUN_ID") or 0)
 BASE = f"https://api.github.com/repos/{REPO}"
 UTC = dt.timezone.utc
@@ -75,9 +75,9 @@ def retained_extensions(index, allow_retired=False):
     extensions = index["extensionList"]["extensions"]
     if allow_retired:
         extensions = [ext for ext in extensions if ext["packageName"] not in RETIRED]
-    assert len(extensions) == 29, "Unexpected Mihon extension count; abort maintenance"
+    assert len(extensions) == 28, "Unexpected Mihon extension count; abort maintenance"
     assert all(ext["packageName"] not in RETIRED for ext in extensions)
-    assert len({ext["packageName"] for ext in extensions}) == 29
+    assert len({ext["packageName"] for ext in extensions}) == 28
     return extensions
 
 

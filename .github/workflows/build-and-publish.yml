@@ -125,7 +125,6 @@ jobs:
             :src:all:hivescans
             :src:all:cosplaytele
             :src:fr:webtoons
-            :src:fr:scanmanga
             :src:fr:poseidonscans
             :src:fr:raijinscans
             :src:fr:bdplus

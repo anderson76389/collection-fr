@@ -336,20 +336,6 @@
     "note": ""
   },
   {
-    "name": "scanmanga",
-    "size": [
-      512,
-      512
-    ],
-    "original_size": [
-      512,
-      512
-    ],
-    "method": "preserved-local",
-    "source": "assets/source-logos/scanmanga-icon.png",
-    "note": ""
-  },
-  {
     "name": "scanreader",
     "size": [
       512,

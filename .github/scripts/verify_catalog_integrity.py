@@ -14,7 +14,7 @@ PUBLISHER = ROOT / ".github/scripts/publish_index.py"
 LOGOS = ROOT / "assets/source-logos"
 PNG_HEADER = b"\x89PNG\r\n\x1a\n"
 DENSITIES = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
-RETIRED = {"epsilonscan", "softepsilonscan", "bananascan", "crunchyscan", "harmonyscan", "harmonyscans", "manhuarm", "japscan", "sushiscan", "sushiscanfr", "phenixscans", "crunchyscanunoriginal"}
+RETIRED = {"epsilonscan", "softepsilonscan", "bananascan", "crunchyscan", "harmonyscan", "harmonyscans", "manhuarm", "japscan", "sushiscan", "sushiscanfr", "phenixscans", "crunchyscanunoriginal", "scanmanga"}
 
 
 def png_size(path: Path) -> tuple[int, int]:
@@ -45,7 +45,7 @@ def main() -> None:
     assert expected == actual, (
         f"Publisher modules differ from checkout: missing={expected - actual}, extra={actual - expected}"
     )
-    assert len(expected) == 29, f"Expected 29 selected extensions, found {len(expected)}"
+    assert len(expected) == 28, f"Expected 28 selected extensions, found {len(expected)}"
     assert not RETIRED.intersection({Path(x).name for x in expected}), "Retired source reintroduced"
     logo_files = {f.name for f in LOGOS.glob("*-icon.png")}
     needed = {f"{Path(module).name}-icon.png" for module in expected}

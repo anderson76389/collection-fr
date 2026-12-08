@@ -39,7 +39,7 @@ jobs:
           java-version: "17"
       - name: Configure Gradle
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
-      - name: Compile local stubs and all 29 candidate APK/JAR pairs
+      - name: Compile local stubs and all 28 candidate APK/JAR pairs
         run: |
           set -euo pipefail
           tasks=(":stub:v14:assembleRelease" ":stub:v16:assembleRelease")
@@ -51,7 +51,7 @@ jobs:
       - name: Compare original ABI and live metadata; reject packaged stubs
         run: python3 .github/scripts/verify_stub_migration.py --index published-reference/index.json
       - name: Verify archived API rollback mode
-        run: ./gradlew --no-daemon -PcollectionFr.useArchivedApi=true :src:fr:scanmanga:assembleRelease :src:fr:solarisscans:assembleRelease
+        run: ./gradlew --no-daemon -PcollectionFr.useArchivedApi=true :src:fr:rimuscans:assembleRelease :src:fr:solarisscans:assembleRelease
       - name: Upload migration metadata without signing secrets
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

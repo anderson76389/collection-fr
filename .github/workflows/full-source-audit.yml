@@ -32,7 +32,7 @@ jobs:
           index = json.loads(Path("index.json").read_text())
           records = index["extensionList"]["extensions"]
           slugs = sorted(e["packageName"].split(".")[-1] for e in records)
-          assert len(slugs) == len(set(slugs)) == 29
+          assert len(slugs) == len(set(slugs)) == 28
           assert all(re.fullmatch(r"[a-z0-9]+", slug) for slug in slugs)
           ref = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
           assert re.fullmatch(r"[0-9a-f]{40}", ref)

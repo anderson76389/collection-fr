@@ -20,14 +20,14 @@ RELEASE_TAG = COMMIT_SHA[:7]
 RETIRED_SLUGS = {
     "manhuarm", "epsilonscan", "softepsilonscan", "bananascan", "crunchyscan",
     "crunchyscanunoriginal", "harmonyscan", "harmonyscans", "japscan",
-    "sushiscan", "sushiscanfr", "phenixscans",
+    "sushiscan", "sushiscanfr", "phenixscans", "scanmanga",
 }
 RETIRED_PACKAGES = {
     f"eu.kanade.tachiyomi.extension.{language}.{slug}"
     for language in ("all", "fr", "en", "es")
     for slug in RETIRED_SLUGS
 }
-RETIRED_SOURCE_IDS = {"8537659881437820380"}
+RETIRED_SOURCE_IDS = {"8537659881437820380", "2062108502806113139"}
 
 EXPECTED_MODULES = {
     "src/fr/banchanscan",
@@ -57,7 +57,6 @@ EXPECTED_MODULES = {
     "src/all/hivescans",
     "src/all/cosplaytele",
     "src/fr/webtoons",
-    "src/fr/scanmanga",
     "src/fr/poseidonscans",
     "src/fr/raijinscans",
     "src/all/saymanhwa",

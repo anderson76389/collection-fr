@@ -56,10 +56,10 @@ def compare(old_index: dict, new_index: dict, old_dir: Path, new_dir: Path, repo
     assert re.fullmatch(r"[a-f0-9]{64}", expected_cert), "Invalid signing certificate digest"
     old = {r["packageName"]: r for r in old_index["extensionList"]["extensions"]}
     new = {r["packageName"]: r for r in new_index["extensionList"]["extensions"]}
-    retired = {"eu.kanade.tachiyomi.extension.all.manhuarm", "eu.kanade.tachiyomi.extension.fr.manhuarm"}
+    retired = {"eu.kanade.tachiyomi.extension.all.manhuarm", "eu.kanade.tachiyomi.extension.fr.manhuarm", "eu.kanade.tachiyomi.extension.fr.scanmanga"}
     assert not (new.keys() & retired), "Retired package in current index"
     old = {pkg: record for pkg, record in old.items() if pkg not in retired}
-    assert len(old) == len(new) == 29 and old.keys() == new.keys(), (
+    assert len(old) == len(new) == 28 and old.keys() == new.keys(), (
         "Unexpected package set change after excluding explicitly retired sources"
     )
     apksigner, aapt = tools()

@@ -115,11 +115,11 @@ def main():
     download(INDEX_URL, OUT / "index.json")
     index = json.loads((OUT / "index.json").read_text())
     assert index["signingKey"] == SIGNING_KEY
-    candidates = {slug: "src/fr/" + slug for slug in ("rimuscans", "scanmanga", "solarisscans")}
+    candidates = {slug: "src/fr/" + slug for slug in ("rimuscans", "solarisscans")}
     all_extensions = index["extensionList"]["extensions"]
     selected = {slug for slug in os.environ.get("SOURCE_AUDIT_ONLY", "").split(",") if slug}
     if PUBLISHED_ONLY:
-        assert len(all_extensions) == 29, "Unexpected published catalogue count"
+        assert len(all_extensions) == 28, "Unexpected published catalogue count"
         assert selected, "Published audit requires an explicit batch"
         extensions = [e for e in all_extensions if e["packageName"].split(".")[-1] in selected]
         assert len(extensions) == len(selected), "Missing or duplicate selected package"
@@ -182,7 +182,7 @@ def main():
     source_screen()
     ui("initial-sources", screenshot=True)
     results = []
-    priority = {"rimuscans": 0, "scanmanga": 1}
+    priority = {"rimuscans": 0}
     extensions.sort(key=lambda e: priority.get(e["packageName"].split(".")[-1], 10))
     if selected:
         extensions = [e for e in extensions if e["packageName"].split(".")[-1] in selected]
@@ -296,7 +296,7 @@ def main():
             else:
                 result["checks"]["search"] = "not_available_in_ui"
             candidates = cards(state)
-            if not candidates or slug == "scanmanga":
+            if not candidates:
                 # Search failures must not hide a working popular catalogue.
                 reset = find(state, description="Reset")
                 if reset is not None:

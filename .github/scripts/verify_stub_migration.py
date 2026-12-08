@@ -135,7 +135,7 @@ def verify_extensions(index_path, stubs):
     old = {item["packageName"]: item for item in published}
     files = sorted(ROOT.glob("src/*/*/build/keiyoushi-source-info.json"))
     new = {}
-    assert len(old) == len(files) == 29, "Expected 29 published and candidate modules"
+    assert len(old) == len(files) == 28, "Expected 28 published and candidate modules"
     for file in files:
         item = json.loads(file.read_text())
         pkg = item["packageName"]
@@ -162,7 +162,7 @@ def verify_extensions(index_path, stubs):
             defined = {"L" + name[:-6] + ";" for name in jar.namelist() if name.endswith(".class")}
             assert not (defined & stubs), f"{pkg}: host API leaked into JAR"
     assert old.keys() == new.keys()
-    print("OK: 29 packages, published versions, source identifiers, URLs and APK/JAR stub isolation unchanged")
+    print("OK: 28 packages, published versions, source identifiers, URLs and APK/JAR stub isolation unchanged")
 
 
 def main():
