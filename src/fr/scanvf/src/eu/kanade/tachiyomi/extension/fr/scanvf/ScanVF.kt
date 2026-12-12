@@ -25,31 +25,29 @@ abstract class ScanVF : MMRCMS() {
 
     override fun popularMangaRequest(page: Int): Request = GET("$baseUrl/filterList?page=$page&sortBy=views&asc=false", headers)
 
-    override fun fetchPopularManga(page: Int): Observable<MangasPage> =
-        client.newCall(popularMangaRequest(page)).asObservable().flatMap { response ->
-            val result = response.use {
-                when {
-                    it.isSuccessful -> popularMangaParse(it)
-                    it.code == 404 || it.code == 410 -> null
-                    else -> throw IOException("Scan VF : HTTP ${it.code}")
-                }
-            }
-            if (result != null && result.mangas.isNotEmpty()) {
-                Observable.just(result)
-            } else {
-                // Use the ordinary public directory when the AJAX catalogue is missing.
-                client.newCall(GET("$baseUrl/manga-list?page=$page&sortBy=views&asc=false", headers))
-                    .asObservableSuccess()
-                    .map { popularMangaParse(it) }
+    override fun fetchPopularManga(page: Int): Observable<MangasPage> = client.newCall(popularMangaRequest(page)).asObservable().flatMap { response ->
+        val result = response.use {
+            when {
+                it.isSuccessful -> popularMangaParse(it)
+                it.code == 404 || it.code == 410 -> null
+                else -> throw IOException("Scan VF : HTTP ${it.code}")
             }
         }
+        if (result != null && result.mangas.isNotEmpty()) {
+            Observable.just(result)
+        } else {
+            // Use the ordinary public directory when the AJAX catalogue is missing.
+            client.newCall(GET("$baseUrl/manga-list?page=$page&sortBy=views&asc=false", headers))
+                .asObservableSuccess()
+                .map { popularMangaParse(it) }
+        }
+    }
 
-    override fun pageListParse(document: Document): List<Page> =
-        document.select("#all img")
-            .mapNotNull { image -> image.imgAttr().toHttpUrlOrNull()?.toString() }
-            .distinct()
-            .mapIndexed { index, url -> Page(index, document.location(), url) }
-            .also { if (it.isEmpty()) throw IOException("Scan VF : aucune page disponible.") }
+    override fun pageListParse(document: Document): List<Page> = document.select("#all img")
+        .mapNotNull { image -> image.imgAttr().toHttpUrlOrNull()?.toString() }
+        .distinct()
+        .mapIndexed { index, url -> Page(index, document.location(), url) }
+        .also { if (it.isEmpty()) throw IOException("Scan VF : aucune page disponible.") }
 
     override fun imageRequest(page: Page): Request = super.imageRequest(page).newBuilder()
         .header("Referer", page.url.takeIf { it.toHttpUrlOrNull() != null } ?: "$baseUrl/")

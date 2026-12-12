@@ -12,7 +12,6 @@ abstract class MangaScantrad : Madara() {
     override val chapterMode = ChapterMode.MangaAjax
     override val chapterDateFormat = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.FRANCE)
 
-    override fun imageFromElement(element: Element): String? =
-        element.attr("abs:data-mst-reader-src").takeIf(String::isNotBlank)
-            ?: super.imageFromElement(element)
+    override fun imageFromElement(element: Element): String? = element.attr("abs:data-mst-reader-src").takeIf(String::isNotBlank)
+        ?: super.imageFromElement(element)
 }
