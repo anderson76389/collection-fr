@@ -534,27 +534,6 @@
         ]
       },
       {
-        "name": "Scan Reader",
-        "packageName": "eu.kanade.tachiyomi.extension.fr.scanreader",
-        "resources": {
-          "apkUrl": "https://github.com/anderson76389/collection-fr/releases/download/b2822d2/MAKOFF-scanreader-v1.6.4.apk",
-          "iconUrl": "https://raw.githubusercontent.com/anderson76389/collection-fr/main/assets/source-logos/scanreader-icon.png?v=47996612481",
-          "jarUrl": "https://github.com/anderson76389/collection-fr/releases/download/b2822d2/MAKOFF-fr.scanreader-v1.6.4.jar"
-        },
-        "extensionLib": "1.6",
-        "versionCode": "106004",
-        "versionName": "1.6.4",
-        "contentWarning": "CONTENT_WARNING_SAFE",
-        "sources": [
-          {
-            "id": "6450715347254021327",
-            "name": "Scan Reader",
-            "language": "fr",
-            "homeUrl": "https://scanreader.net"
-          }
-        ]
-      },
-      {
         "name": "Scan VF",
         "packageName": "eu.kanade.tachiyomi.extension.fr.scanvf",
         "resources": {
