@@ -17,6 +17,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.JsonElement
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.Response
+import java.io.IOException
 
 @Source
 abstract class BanchanScan : KeiSource() {
@@ -37,7 +39,7 @@ abstract class BanchanScan : KeiSource() {
 
     override suspend fun getLatestUpdates(page: Int): MangasPage {
         val offset = (page - 1) * PAGE_SIZE
-        val chapters = client.get(
+        val chapters = getApi(
             "$baseUrl/api/data/chapters?select=$CHAPTER_FIELDS" +
                 "&status=eq.published&order=published_at.desc.nullslast,created_at.desc" +
                 "&limit=$PAGE_SIZE&offset=$offset",
@@ -46,7 +48,7 @@ abstract class BanchanScan : KeiSource() {
         if (chapters.isEmpty()) return MangasPage(emptyList(), false)
 
         val webtoonIds = chapters.map { it.webtoonId }.distinct()
-        val webtoonsById = client.get(
+        val webtoonsById = getApi(
             "$baseUrl/api/data/webtoons?select=*&id=in.(${webtoonIds.joinToString(",")})",
         ).parseAs<List<WebtoonDto>>().associateBy { it.id }
 
@@ -108,27 +110,45 @@ abstract class BanchanScan : KeiSource() {
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
         val chapterId = chapter.url
-        return client.get(
+        return getApi(
             "$baseUrl/api/data/chapter_pages?select=image_url,sort_order" +
                 "&chapter_id=eq.$chapterId&order=sort_order.asc",
-        ).parseAs<List<ChapterPageDto>>().mapIndexed { index, image -> Page(index, imageUrl = image.imageUrl) }
+        ).parseAs<List<ChapterPageDto>>()
+            .sortedBy { it.sortOrder }
+            .mapNotNull { image ->
+                image.imageUrl.takeIf(String::isNotBlank)?.let { baseUrl.toHttpUrl().resolve(it) }
+                    ?.takeIf { it.scheme == "https" || it.scheme == "http" }
+                    ?.toString()
+            }
+            .distinct()
+            .mapIndexed { index, url -> Page(index, url = getChapterUrl(chapter), imageUrl = url) }
+            .also { if (it.isEmpty()) throw IOException("Banchan Scan : aucune page disponible.") }
     }
 
-    override suspend fun fetchFilterData(): JsonElement = client.get("$baseUrl/api/data/genres?select=name&order=name.asc&limit=500").parseAs()
+    override suspend fun fetchFilterData(): JsonElement = getApi("$baseUrl/api/data/genres?select=name&order=name.asc&limit=500").parseAs()
 
     override fun getFilterList(data: JsonElement?): FilterList {
         val genres = data?.parseAs<List<GenreDto>>()?.map { it.name }.orEmpty()
         return if (genres.isEmpty()) FilterList() else FilterList(GenreFilter(genres))
     }
 
-    private suspend fun homeData(): HomeDataDto = client.get("$baseUrl/api/home-data").parseAs()
+    // Request JSON explicitly on the site's public API, leaving image requests unchanged.
+    private suspend fun getApi(url: String): Response = client.get(
+        url,
+        headers.newBuilder()
+            .set("Accept", "application/json")
+            .set("X-Requested-With", "XMLHttpRequest")
+            .build(),
+    )
+
+    private suspend fun homeData(): HomeDataDto = getApi("$baseUrl/api/home-data").parseAs()
 
     private suspend fun findWebtoonBySlug(slug: String): WebtoonDto? = homeData().webtoons.firstOrNull { it.title.toSlug() == slug }
 
-    private suspend fun fetchWebtoonDetails(id: String): WebtoonDto = client.get("$baseUrl/api/data/webtoons?select=*&id=eq.$id&limit=1").parseAs<List<WebtoonDto>>().first()
+    private suspend fun fetchWebtoonDetails(id: String): WebtoonDto = getApi("$baseUrl/api/data/webtoons?select=*&id=eq.$id&limit=1").parseAs<List<WebtoonDto>>().first()
 
     private suspend fun fetchChapterList(id: String, slug: String): List<SChapter> {
-        val chapters = client.get(
+        val chapters = getApi(
             "$baseUrl/api/data/chapters?select=$CHAPTER_FIELDS&webtoon_id=eq.$id&status=eq.published",
         ).parseAs<List<ChapterDto>>()
 

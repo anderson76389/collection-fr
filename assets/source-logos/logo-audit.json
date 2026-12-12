@@ -336,20 +336,6 @@
     "note": ""
   },
   {
-    "name": "scanreader",
-    "size": [
-      512,
-      512
-    ],
-    "original_size": [
-      512,
-      512
-    ],
-    "method": "preserved-local",
-    "source": "assets/source-logos/scanreader-icon.png",
-    "note": ""
-  },
-  {
     "name": "scanvf",
     "size": [
       512,

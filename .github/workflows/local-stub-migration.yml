@@ -39,7 +39,7 @@ jobs:
           java-version: "17"
       - name: Configure Gradle
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
-      - name: Compile local stubs and all 28 candidate APK/JAR pairs
+      - name: Compile local stubs and all 27 candidate APK/JAR pairs
         run: |
           set -euo pipefail
           tasks=(":stub:v14:assembleRelease" ":stub:v16:assembleRelease")

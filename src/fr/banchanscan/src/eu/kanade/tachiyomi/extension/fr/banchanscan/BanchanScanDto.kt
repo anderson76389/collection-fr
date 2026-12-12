@@ -25,15 +25,15 @@ private val NON_ALPHANUMERIC_REGEX = Regex("[^a-z0-9]+")
 class WebtoonDto(
     val id: String,
     val title: String,
-    @SerialName("alt_title") private val altTitle: String?,
+    @SerialName("alt_title") private val altTitle: String? = null,
     private val status: String,
-    private val description: String?,
-    private val genres: List<String>,
-    @SerialName("cover_url") private val coverUrl: String?,
-    @SerialName("is_adult") private val isAdult: Boolean,
-    private val author: String?,
-    private val artist: String?,
-    private val demographic: String?,
+    private val description: String? = null,
+    private val genres: List<String> = emptyList(),
+    @SerialName("cover_url") private val coverUrl: String? = null,
+    @SerialName("is_adult") private val isAdult: Boolean = false,
+    private val author: String? = null,
+    private val artist: String? = null,
+    private val demographic: String? = null,
     @SerialName("updated_at") val updatedAt: String,
 ) {
     fun matches(normalizedQuery: String, selectedGenres: List<String>): Boolean {
@@ -73,11 +73,11 @@ class ChapterDto(
     private val id: String,
     @SerialName("webtoon_id") val webtoonId: String,
     @SerialName("chapter_number") private val chapterNumber: String,
-    private val season: String,
-    @SerialName("chapter_title") private val chapterTitle: String?,
-    @SerialName("published_at") private val publishedAt: String?,
+    private val season: String = "",
+    @SerialName("chapter_title") private val chapterTitle: String? = null,
+    @SerialName("published_at") private val publishedAt: String? = null,
     @SerialName("created_at") private val createdAt: String,
-    @SerialName("uploader_name") private val uploaderName: String?,
+    @SerialName("uploader_name") private val uploaderName: String? = null,
 ) {
     // Used to detect whether a webtoon actually spans more than one season - the site only
     // shows the "Saison N ·" prefix in that case, even when every chapter's season is set.
@@ -172,6 +172,6 @@ class ViewCountDto(
 @Serializable
 class HomeDataDto(
     val webtoons: List<WebtoonDto>,
-    @SerialName("dailyTopViews") val dailyTopViews: List<ViewCountDto>,
+    @SerialName("dailyTopViews") val dailyTopViews: List<ViewCountDto> = emptyList(),
     @SerialName("publishedWebtoonIds") val publishedWebtoonIds: List<String>,
 )

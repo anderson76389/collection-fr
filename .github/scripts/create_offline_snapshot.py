@@ -58,8 +58,8 @@ def index_from_mirror(mirror: Path, archive: Path) -> list[dict]:
         (archive / filename).write_text(contents + "\n", encoding="utf-8")
     index = json.loads((archive / "index.json").read_text(encoding="utf-8"))
     extensions = index["extensionList"]["extensions"]
-    assert len(extensions) == 28, f"Unexpected published extension count: {len(extensions)}"
-    assert len({x["packageName"] for x in extensions}) == 28
+    assert len(extensions) == 27, f"Unexpected published extension count: {len(extensions)}"
+    assert len({x["packageName"] for x in extensions}) == 27
     assert all(not x["packageName"].endswith(".manhuarm") for x in extensions)
     assert len(index["signingKey"]) == 64
     return extensions
