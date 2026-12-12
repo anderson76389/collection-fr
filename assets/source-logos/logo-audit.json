@@ -126,20 +126,6 @@
     "note": ""
   },
   {
-    "name": "banchanscan",
-    "size": [
-      512,
-      512
-    ],
-    "original_size": [
-      512,
-      512
-    ],
-    "method": "preserved-local",
-    "source": "assets/source-logos/banchanscan-icon.png",
-    "note": ""
-  },
-  {
     "name": "bdplus",
     "size": [
       512,

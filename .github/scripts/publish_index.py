@@ -20,17 +20,16 @@ RELEASE_TAG = COMMIT_SHA[:7]
 RETIRED_SLUGS = {
     "manhuarm", "epsilonscan", "softepsilonscan", "bananascan", "crunchyscan",
     "crunchyscanunoriginal", "harmonyscan", "harmonyscans", "japscan",
-    "sushiscan", "sushiscanfr", "phenixscans", "scanmanga", "scanreader",
+    "sushiscan", "sushiscanfr", "phenixscans", "scanmanga", "scanreader", "banchanscan",
 }
 RETIRED_PACKAGES = {
     f"eu.kanade.tachiyomi.extension.{language}.{slug}"
     for language in ("all", "fr", "en", "es")
     for slug in RETIRED_SLUGS
 }
-RETIRED_SOURCE_IDS = {"8537659881437820380", "2062108502806113139", "6450715347254021327"}
+RETIRED_SOURCE_IDS = {"8537659881437820380", "2062108502806113139", "6450715347254021327", "8593333389489308586"}
 
 EXPECTED_MODULES = {
-    "src/fr/banchanscan",
     "src/fr/mangakawaii",
 
     "src/all/mangadex",
@@ -96,7 +95,6 @@ def main() -> None:
         apk = find_output(info_file.parent, "outputs/apk/release/*.apk", package_name)
         jar = find_output(info_file.parent, "outputs/jar/release/*.jar", package_name)
         apk_names = {
-            "src/fr/banchanscan": "banchanscan",
             "src/fr/mangakawaii": "mangakawaii",
 
             "src/all/mangadex": "mangadex",

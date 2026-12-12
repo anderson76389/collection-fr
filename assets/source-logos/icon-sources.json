@@ -37,7 +37,7 @@
   },
   {
     "file": "assets/source-logos/mangascantrad-icon.png",
-    "source": "https://manga-scantrad.io/wp-content/uploads/2020/03/manga-scantrad-logo-2.png",
+    "source": "https://manga-scantrad.com/wp-content/uploads/2020/03/manga-scantrad-logo-2.png",
     "original_size": [
       687,
       866
@@ -93,18 +93,6 @@
     "published_size": [
       500,
       500
-    ]
-  },
-  {
-    "file": "assets/source-logos/scanreader-icon.png",
-    "source": "https://scanreader.net/wp-content/uploads/2025/07/Logo-scaled.png",
-    "original_size": [
-      2286,
-      2560
-    ],
-    "published_size": [
-      512,
-      512
     ]
   },
   {
