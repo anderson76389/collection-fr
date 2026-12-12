@@ -21,7 +21,7 @@ jobs:
         run: python3 -m pip install --quiet Pillow
       - name: Replace only the MangaDex PNG with the verified high-resolution mark
         run: python3 .github/scripts/refine_mangadex_icon.py
-      - name: Verify all 29 extension logos and densities
+      - name: Verify all 26 extension logos and densities
         run: python3 .github/scripts/verify_catalog_integrity.py
       - name: Commit the pinned image and five mipmaps
         id: publish

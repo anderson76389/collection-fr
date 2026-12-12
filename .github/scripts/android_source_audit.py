@@ -115,11 +115,11 @@ def main():
     download(INDEX_URL, OUT / "index.json")
     index = json.loads((OUT / "index.json").read_text())
     assert index["signingKey"] == SIGNING_KEY
-    candidates = {slug: "src/fr/" + slug for slug in ("rimuscans", "solarisscans", "banchanscan", "scanvf", "mangascantrad")}
+    candidates = {slug: "src/fr/" + slug for slug in ("rimuscans", "solarisscans", "scanvf", "mangascantrad")}
     all_extensions = index["extensionList"]["extensions"]
     selected = {slug for slug in os.environ.get("SOURCE_AUDIT_ONLY", "").split(",") if slug}
     if PUBLISHED_ONLY:
-        assert len(all_extensions) == 27, "Unexpected published catalogue count"
+        assert len(all_extensions) == 26, "Unexpected published catalogue count"
         assert selected, "Published audit requires an explicit batch"
         extensions = [e for e in all_extensions if e["packageName"].split(".")[-1] in selected]
         assert len(extensions) == len(selected), "Missing or duplicate selected package"

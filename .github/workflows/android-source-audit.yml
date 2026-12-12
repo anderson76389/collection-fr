@@ -8,7 +8,6 @@ on:
       - '.github/workflows/android-source-audit.yml'
       - '.github/scripts/android_source_audit.py'
       - 'src/fr/solarisscans/**'
-      - 'src/fr/banchanscan/**'
       - 'src/fr/scanvf/**'
       - 'src/fr/mangascantrad/**'
 
@@ -39,7 +38,7 @@ jobs:
           umask 077
           trap 'rm -f signingkey.jks' EXIT
           printf '%s' "$SIGNING_KEY" | base64 --decode > signingkey.jks
-          ./gradlew --no-daemon :src:fr:rimuscans:assembleRelease :src:fr:solarisscans:assembleRelease :src:fr:banchanscan:assembleRelease :src:fr:scanvf:assembleRelease :src:fr:mangascantrad:assembleRelease
+          ./gradlew --no-daemon :src:fr:rimuscans:assembleRelease :src:fr:solarisscans:assembleRelease :src:fr:scanvf:assembleRelease :src:fr:mangascantrad:assembleRelease
       - name: Remove signing key
         if: always()
         run: rm -f signingkey.jks
@@ -51,7 +50,7 @@ jobs:
       - name: Test candidate APKs in Mihon
         env:
           SOURCE_AUDIT_LIMIT: "3"
-          SOURCE_AUDIT_ONLY: "banchanscan,scanvf,mangascantrad"
+          SOURCE_AUDIT_ONLY: "scanvf,mangascantrad"
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 35

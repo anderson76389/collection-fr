@@ -40,7 +40,7 @@ jobs:
           if-no-files-found: error
 
   android-upgrade:
-    name: 27 signed APK update checks and emulator installs
+    name: 26 signed APK update checks and emulator installs
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
@@ -86,7 +86,7 @@ jobs:
           }
           download_apks "$OLD_TAG" upgrade/old
           download_apks "$NEW_TAG" upgrade/new
-      - name: Validate all 27 retained APK packages, signatures, versions and source identifiers
+      - name: Validate all 26 retained APK packages, signatures, versions and source identifiers
         run: |
           python3 .github/scripts/verify_android_upgrade.py \
             --old-index upgrade/old-index.json \

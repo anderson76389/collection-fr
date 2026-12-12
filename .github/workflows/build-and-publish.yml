@@ -98,7 +98,6 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           modules=(
-            :src:fr:banchanscan
             :src:fr:mangakawaii
 
             :src:all:mangadex
