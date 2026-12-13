@@ -1,12 +1,15 @@
 name: Full published source audit
 
 on:
+  schedule:
+    - cron: "23 4 1 * *"
   workflow_dispatch:
   push:
     branches: [main]
     paths:
       - '.github/workflows/full-source-audit.yml'
       - '.github/scripts/android_source_audit.py'
+      - '.github/scripts/monthly_report.py'
 
 permissions:
   contents: read
@@ -92,3 +95,31 @@ jobs:
             android-audit/*.txt
             android-audit/*.png
           retention-days: 7
+
+  report:
+    needs: [plan, audit]
+    if: always() && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        with:
+          pattern: published-source-audit-*
+          path: reports
+      - name: Summarize all sources, including interrupted batches
+        if: always()
+        env:
+          BATCHES: ${{ needs.plan.outputs.batches }}
+          INDEX_REF: ${{ needs.plan.outputs.index_ref }}
+        run: |
+          python3 .github/scripts/monthly_report.py >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rapport-mensuel-mihon
+          path: rapport-mihon.md
+          retention-days: 90
+          if-no-files-found: error
