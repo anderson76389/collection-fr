@@ -58,8 +58,7 @@ def index_from_mirror(mirror: Path, archive: Path) -> list[dict]:
         (archive / filename).write_text(contents + "\n", encoding="utf-8")
     index = json.loads((archive / "index.json").read_text(encoding="utf-8"))
     extensions = index["extensionList"]["extensions"]
-    assert len(extensions) == 26, f"Unexpected published extension count: {len(extensions)}"
-    assert len({x["packageName"] for x in extensions}) == 26
+    assert extensions and len({x["packageName"] for x in extensions}) == len(extensions), "Empty or duplicate catalogue"
     assert all(not x["packageName"].endswith((".manhuarm", ".scanmanga", ".scanreader", ".banchanscan")) for x in extensions)
     assert len(index["signingKey"]) == 64
     return extensions
@@ -81,6 +80,7 @@ def release_downloads(archive: Path, extensions: list[dict]) -> list[str]:
             assert name.endswith(".apk" if kind == "apkUrl" else ".jar")
             tags.add(tag)
             expected_files.add((tag, name))
+    assert len(expected_files) == 2 * len(extensions), "Duplicate APK/JAR links in index"
     for tag in sorted(tags):
         folder = archive / "releases" / tag
         folder.mkdir(parents=True, exist_ok=True)
@@ -92,11 +92,10 @@ def release_downloads(archive: Path, extensions: list[dict]) -> list[str]:
         assert asset.is_file() and asset.stat().st_size > 512, (
             f"Indexed release file missing: {tag}/{name}"
         )
-    assert len(expected_files) == 58, f"Expected 58 APK/JAR URLs, got {len(expected_files)}"
     return sorted(tags)
 
 
-def hashes(archive: Path) -> None:
+def hashes(archive: Path, asset_count: int) -> int:
     lines = []
     for path in sorted(archive.rglob("*")):
         if not path.is_file() or path.name == "SHA256SUMS.txt":
@@ -107,12 +106,15 @@ def hashes(archive: Path) -> None:
         )
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         lines.append(f"{digest}  {relative}")
-    assert len(lines) >= 63, f"Incomplete backup file inventory: {len(lines)}"
+    metadata = {"collection-fr.bundle", "index.json", "repo.json", "BACKUP_INFO.json", "RESTAURATION.txt"}
+    assert all((archive / name).is_file() for name in metadata)
+    assert len(lines) == len(metadata) + asset_count, "Incomplete backup file inventory"
     manifest = archive / "SHA256SUMS.txt"
     manifest.write_text("\n".join(lines) + "\n", encoding="utf-8")
     for line in lines:
         digest, name = line.split("  ", 1)
         assert hashlib.sha256((archive / name).read_bytes()).hexdigest() == digest
+    return len(lines)
 
 
 def main():
@@ -153,20 +155,8 @@ def main():
             "pas dans cette archive. Sauvegardez-les SEPAREMENT, sous chiffrement.\n",
             encoding="utf-8",
         )
-        lines = []
-        for path in sorted(archive.rglob("*")):
-            if not path.is_file():
-                continue
-            rel = path.relative_to(archive).as_posix()
-            assert not rel.lower().endswith((".jks", ".keystore", ".p12"))
-            lines.append(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {rel}")
-        assert len(lines) >= 63, "Incomplete SHA-256 inventory"
-        (archive / "SHA256SUMS.txt").write_text(
-            "\n".join(lines) + "\n", encoding="utf-8"
-        )
-        for line in lines:
-            digest, rel = line.split("  ", 1)
-            assert hashlib.sha256((archive / rel).read_bytes()).hexdigest() == digest
+        asset_count = 2 * len(packages)
+        manifest_entries = hashes(archive, asset_count)
         prefix = f"collection-fr-offline-{STAMP}"
         archive_path = shutil.make_archive(
             str(OUT / prefix), "gztar", root_dir=str(archive)
@@ -178,8 +168,8 @@ def main():
             f"{Path(archive_path).name}\n", encoding="utf-8"
         )
         print(json.dumps({
-            "backup": archive_path, "archive_bytes": size, "indexed_assets": 58,
-            "branches": branches, "tags": tags, "manifest_entries": len(lines)
+            "backup": archive_path, "archive_bytes": size, "indexed_assets": asset_count,
+            "branches": branches, "tags": tags, "manifest_entries": manifest_entries
         }, ensure_ascii=False, indent=2))
 
 

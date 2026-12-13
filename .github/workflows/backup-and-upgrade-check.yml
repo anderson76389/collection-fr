@@ -7,6 +7,12 @@ on:
       - ".github/workflows/backup-and-upgrade-check.yml"
       - ".github/scripts/verify_android_upgrade.py"
       - ".github/scripts/create_offline_snapshot.py"
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_run:
+    workflows: ["Build and publish personal extensions"]
+    branches: [main]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -14,10 +20,11 @@ permissions:
 
 concurrency:
   group: collection-fr-backup-and-upgrade
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   offline-backup:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     name: Full Git bundle and indexed APK/JAR backup
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -36,10 +43,11 @@ jobs:
         with:
           name: collection-fr-offline-backup
           path: offline-export/*
-          retention-days: 30
+          retention-days: 35
           if-no-files-found: error
 
   android-upgrade:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.workflow_run.conclusion == 'success'
     name: 26 signed APK update checks and emulator installs
     runs-on: ubuntu-latest
     timeout-minutes: 75
@@ -117,5 +125,39 @@ jobs:
         with:
           name: collection-fr-upgrade-check-report
           path: upgrade-test-report.json
-          retention-days: 30
+          retention-days: 35
           if-no-files-found: warn
+
+  cleanup-merged-branches:
+    name: Clean up reviewed branches after the first verified backup
+    needs: offline-backup
+    if: github.event_name == 'push' && github.event.before == 'dd014f657508ce416c4a0ee5e0bf0a2a9c58c6fd'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Delete only unchanged heads of reviewed merged pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          gh api --paginate "repos/$repo/pulls?state=open&per_page=100" --jq '.[] | .base.ref, .head.ref' > "$RUNNER_TEMP/in-use"
+          for number in 49 51 52 53 55 56 57 60 62 63 64 66 71 78 79 80 81 82 83 84 85 86 87 88 89 90 92 93 94 95 97 99; do
+            pr=$(gh api "repos/$repo/pulls/$number")
+            jq -e --arg repo "$repo" '.merged and .base.ref == "main" and .head.repo.full_name == $repo' <<< "$pr" >/dev/null
+            branch=$(jq -r .head.ref <<< "$pr")
+            sha=$(jq -r .head.sha <<< "$pr")
+            [[ "$branch" != main && "$branch" != repo && "$sha" =~ ^[0-9a-f]{40}$ ]]
+            if grep -Fqx -- "$branch" "$RUNNER_TEMP/in-use"; then continue; fi
+            ref="refs/heads/$branch"
+            current=$(git ls-remote --heads origin "$ref" | cut -f1)
+            if [[ "$current" != "$sha" ]]; then continue; fi
+            protected=$(gh api "repos/$repo/branches/${branch//\//%2F}" --jq .protected)
+            if [[ "$protected" != false ]]; then continue; fi
+            git push --force-with-lease="$ref:$sha" origin ":$ref"
+            echo "Removed $branch at $sha (merged PR #$number)" >> "$GITHUB_STEP_SUMMARY"
+          done
