@@ -17,13 +17,17 @@ import keiyoushi.source.KeiSource
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.firstInstanceOrNull
 import keiyoushi.utils.getPreferencesLazy
+import keiyoushi.utils.parseAs
 import keiyoushi.utils.textOrNull
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
@@ -191,6 +195,19 @@ abstract class SolarisScans :
         }
 
         accumulate(parseChapters(firstPage))
+        val workId = firstPage.selectFirst("[data-work-page][data-work-id]")?.attr("data-work-id")?.toLongOrNull()
+        if (workId != null && firstPage.selectFirst("[data-next-chapters]") != null) {
+            var page = 2
+            var lastPage = 2
+            while (page <= lastPage) {
+                val response = client.get("$baseUrl/wp-json/solaris/v2/works/$workId/chapters/render?page=$page").parseAs<JsonObject>()
+                lastPage = response.getValue("pages").jsonPrimitive.content.toInt().coerceAtMost(MAX_CHAPTER_PAGES)
+                val fragment = Jsoup.parseBodyFragment(response.getValue("html").jsonPrimitive.content, baseUrl)
+                accumulate(parseChapters(fragment))
+                page++
+            }
+            return chapters.sortedByDescending { it.chapter_number }
+        }
         val pageMeta = firstPage.selectFirst(".sz-ri-chapter-page-meta")?.text().orEmpty()
         val metaPages = CHAPTER_PAGE_COUNT_REGEX.find(pageMeta)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1
         val linkPages = firstPage.select("a[href*=chapters_page]").mapNotNull {
@@ -212,12 +229,12 @@ abstract class SolarisScans :
                 break
             }
         }
-        return chapters
+        return chapters.sortedByDescending { it.chapter_number }
     }
 
     private fun parseChapters(document: Document): List<Pair<SChapter, Boolean>> {
         val host = baseUrl.toHttpUrl().host
-        return document.select("a[href]").mapNotNull { element ->
+        return SolarisCatalogue.chapterLinks(document).mapNotNull { element ->
             val href = element.absUrl("href").toHttpUrlOrNull() ?: return@mapNotNull null
             val segments = href.pathSegments.filter { it.isNotBlank() }
             if (href.host != host || segments.size != 3 || segments.first() != "manga" ||
@@ -227,9 +244,9 @@ abstract class SolarisScans :
             }
 
             val number = element.attr("data-number").ifBlank { segments.last().removePrefix("chapitre-") }
-            val baseName = element.selectFirst(".sz-ri-chapter-body strong, strong")?.textOrNull()
+            val baseName = element.selectFirst(".sw-chapter__link h3, .sz-ri-chapter-body strong, strong")?.textOrNull()
                 ?: element.textOrNull()?.takeIf { "chapitre" in it.lowercase() }
-                ?: "Chapitre ${number.replace('-', '.')}"
+                ?: "Chapitre ${number.replace('-', '.').replace(',', '.')}"
             val isPremium = element.classNames().any { "premium" in it.lowercase() } ||
                 element.selectFirst(".sz-ri-chapter-premium, .sz-ri-chapter-access, [class*=premium]") != null ||
                 element.text().contains("premium", ignoreCase = true)
@@ -239,7 +256,7 @@ abstract class SolarisScans :
                     if (isPremium) append("🔒 ")
                     append(baseName)
                 }
-                number.replace('-', '.').toFloatOrNull()?.let { chapter_number = it }
+                SolarisCatalogue.chapterNumber(number)?.let { chapter_number = it }
                 date_upload = element.attr("data-recent").toLongOrNull()?.times(1000L) ?: 0L
             }
             chapter to isPremium

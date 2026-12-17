@@ -2,21 +2,17 @@ name: Android source audit
 
 on:
   workflow_dispatch:
-  push:
+  workflow_run:
+    workflows: ["Build and publish personal extensions"]
     branches: [main]
-    paths:
-      - '.github/workflows/android-source-audit.yml'
-      - '.github/scripts/android_source_audit.py'
-      - 'src/fr/solarisscans/**'
-      - 'src/fr/scanvf/**'
-      - 'src/fr/mangascantrad/**'
+    types: [completed]
 
 permissions:
   contents: read
 
 jobs:
   mihon:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -27,30 +23,16 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
-      - name: Build the retained candidate APK
-        env:
-          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
-          ALIAS: ${{ secrets.ALIAS }}
-          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          umask 077
-          trap 'rm -f signingkey.jks' EXIT
-          printf '%s' "$SIGNING_KEY" | base64 --decode > signingkey.jks
-          ./gradlew --no-daemon :src:fr:rimuscans:assembleRelease :src:fr:solarisscans:assembleRelease :src:fr:scanvf:assembleRelease :src:fr:mangascantrad:assembleRelease
-      - name: Remove signing key
-        if: always()
-        run: rm -f signingkey.jks
       - name: Enable emulator acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Test candidate APKs in Mihon
+      - name: Test published APKs in Mihon
         env:
-          SOURCE_AUDIT_LIMIT: "3"
-          SOURCE_AUDIT_ONLY: "scanvf,mangascantrad"
+          SOURCE_AUDIT_PUBLISHED_ONLY: "1"
+          SOURCE_AUDIT_LIMIT: "6"
+          SOURCE_AUDIT_ONLY: "solarisscans,mangasoriginesfr,rimuscans,scanmanga,scanvf,mangascantrad"
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 35

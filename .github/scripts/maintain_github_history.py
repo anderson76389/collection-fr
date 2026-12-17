@@ -19,7 +19,8 @@ TOKEN = os.environ["GH_TOKEN"]
 DRY_RUN = os.environ.get("MAINTENANCE_DRY_RUN", "true").lower() not in ("0", "no", "false")
 PRUNE_ACTIONS = os.environ.get("MAINTENANCE_PRUNE_ACTIONS", "false").lower() in ("1", "yes", "true")
 KEEP_RELEASES = 4
-RETIRED = {"eu.kanade.tachiyomi.extension.all.manhuarm", "eu.kanade.tachiyomi.extension.fr.manhuarm", "eu.kanade.tachiyomi.extension.fr.scanmanga", "eu.kanade.tachiyomi.extension.fr.scanreader", "eu.kanade.tachiyomi.extension.fr.banchanscan"}
+SCAN_MANGA = "eu.kanade.tachiyomi.extension.fr.scanmanga"
+RETIRED = {"eu.kanade.tachiyomi.extension.all.manhuarm", "eu.kanade.tachiyomi.extension.fr.manhuarm", "eu.kanade.tachiyomi.extension.fr.scanreader", "eu.kanade.tachiyomi.extension.fr.banchanscan"}
 RUN_ID = int(os.environ.get("GITHUB_RUN_ID") or 0)
 BASE = f"https://api.github.com/repos/{REPO}"
 UTC = dt.timezone.utc
@@ -75,9 +76,10 @@ def retained_extensions(index, allow_retired=False):
     extensions = index["extensionList"]["extensions"]
     if allow_retired:
         extensions = [ext for ext in extensions if ext["packageName"] not in RETIRED]
-    assert len(extensions) == 26, "Unexpected Mihon extension count; abort maintenance"
+    expected = 26 if allow_retired and not any(e["packageName"] == SCAN_MANGA for e in extensions) else 27
+    assert len(extensions) == expected, "Unexpected Mihon extension count; abort maintenance"
     assert all(ext["packageName"] not in RETIRED for ext in extensions)
-    assert len({ext["packageName"] for ext in extensions}) == 26
+    assert len({ext["packageName"] for ext in extensions}) == expected
     return extensions
 
 
@@ -119,7 +121,7 @@ def compatible_upgrade(previous, current):
         return False
     old = {e["packageName"]: e for e in retained_extensions(previous, allow_retired=True)}
     new = {e["packageName"]: e for e in retained_extensions(current)}
-    if old.keys() != new.keys():
+    if old.keys() - new.keys() or new.keys() - old.keys() - {SCAN_MANGA}:
         return False
     return all(
         {str(x["id"]) for x in old[pkg]["sources"]} ==

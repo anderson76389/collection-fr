@@ -122,6 +122,7 @@ jobs:
             :src:all:flamecomics
             :src:all:hivescans
             :src:all:cosplaytele
+            :src:fr:scanmanga
             :src:fr:webtoons
             :src:fr:poseidonscans
             :src:fr:raijinscans

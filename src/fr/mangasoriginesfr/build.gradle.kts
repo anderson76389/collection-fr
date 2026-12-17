@@ -5,14 +5,15 @@ plugins {
 }
 
 keiyoushi {
-    name = "Mangas-Origines.fr"
-    versionCode = 59
+    name = "Mangas Kaï"
+    versionCode = 60
     contentWarning = ContentWarning.SAFE
     libVersion = "1.6"
     theme = "origines"
 
     source {
+        id = 4803238581797687746L
         lang = "fr"
-        baseUrl = "https://mangas-origines.fr"
+        baseUrl = "https://mangaskai.com"
     }
 }

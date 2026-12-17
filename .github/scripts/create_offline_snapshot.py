@@ -59,7 +59,7 @@ def index_from_mirror(mirror: Path, archive: Path) -> list[dict]:
     index = json.loads((archive / "index.json").read_text(encoding="utf-8"))
     extensions = index["extensionList"]["extensions"]
     assert extensions and len({x["packageName"] for x in extensions}) == len(extensions), "Empty or duplicate catalogue"
-    assert all(not x["packageName"].endswith((".manhuarm", ".scanmanga", ".scanreader", ".banchanscan")) for x in extensions)
+    assert all(not x["packageName"].endswith((".manhuarm", ".scanreader", ".banchanscan")) for x in extensions)
     assert len(index["signingKey"]) == 64
     return extensions
 
