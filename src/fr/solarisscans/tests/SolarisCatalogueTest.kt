@@ -11,6 +11,22 @@ class SolarisCatalogueTest {
     private val base = "https://$host/manga/"
 
     @Test
+    fun ignoresStartButtonAndOrdersChapterNumbersNumerically() {
+        val document = Jsoup.parse(
+            """<a class="sw-button" href="chapitre-1/">Commencer la lecture</a>
+                <a href="chapitre-10/">Chapitre 10</a>
+                <a href="chapitre-2/">Chapitre 2</a>
+                <a href="chapitre-2-5/">Chapitre 2.5</a>
+                <a href="chapitre-1/">Chapitre 1</a>""",
+            base,
+        )
+        val numbers = SolarisCatalogue.chapterLinks(document).map {
+            SolarisCatalogue.chapterNumber(it.attr("href").removePrefix("chapitre-").trimEnd('/'))!!
+        }
+        assertEquals(listOf(10f, 2.5f, 2f, 1f), numbers.sortedDescending())
+    }
+
+    @Test
     fun keepsServerResultsMatchedByAlternativeTitle() {
         val doc = Jsoup.parse(
             """<main class="discover">

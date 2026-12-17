@@ -9,6 +9,11 @@ import java.util.Locale
 internal object SolarisCatalogue {
     data class Entry(val title: String, val url: String, val cover: Element?)
 
+    // The start-reading button links to chapter 1 above the actual list.
+    fun chapterLinks(document: Document) = document.select("a[href]").filterNot { it.hasClass("sw-button") }
+
+    fun chapterNumber(value: String) = value.replace('-', '.').replace(',', '.').toFloatOrNull()
+
     fun parse(document: Document, host: String, query: String): List<Entry> {
         val root = document.selectFirst("main") ?: document
         val cards = root.select("article.solaris-catalog-card")

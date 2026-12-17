@@ -1,20 +1,162 @@
 package eu.kanade.tachiyomi.extension.fr.mangasoriginesfr
 
+import eu.kanade.tachiyomi.multisrc.origines.ChapterMaxFilter
+import eu.kanade.tachiyomi.multisrc.origines.ChapterMinFilter
+import eu.kanade.tachiyomi.multisrc.origines.GenreFilter
+import eu.kanade.tachiyomi.multisrc.origines.OriginFilter
 import eu.kanade.tachiyomi.multisrc.origines.Origines
+import eu.kanade.tachiyomi.multisrc.origines.RatingFilter
+import eu.kanade.tachiyomi.multisrc.origines.SortFilter
+import eu.kanade.tachiyomi.multisrc.origines.StatusFilter
+import eu.kanade.tachiyomi.source.model.FilterList
+import eu.kanade.tachiyomi.source.model.MangasPage
+import eu.kanade.tachiyomi.source.model.Page
+import eu.kanade.tachiyomi.source.model.SChapter
+import eu.kanade.tachiyomi.source.model.SManga
+import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
+import keiyoushi.network.get
+import keiyoushi.utils.asJsoup
+import keiyoushi.utils.firstInstanceOrNull
+import keiyoushi.utils.parseAs
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.jsoup.Jsoup
+import java.text.Normalizer
 
 @Source
 abstract class MangasOriginesFr : Origines() {
 
-    override val mangaPath = "oeuvre"
+    override val mangaPath = "manga"
 
-    override val legacyMangaPaths = setOf("catalogues")
+    override val legacyMangaPaths = setOf("catalogues", "oeuvre")
 
     override val origins = listOf(
         "Manhwa" to "manhwa",
         "Manhua" to "manhua",
         "Manga" to "manga",
     )
+
+    private fun cover(path: String, prefix: String = "$baseUrl/i/w/") = when {
+        path.startsWith("http") -> path
+        path.startsWith("/") -> baseUrl + path
+        path.isBlank() -> ""
+        else -> prefix + path
+    }
+
+    private val accents = Regex("\\p{M}+")
+
+    private fun String.folded() = Normalizer.normalize(lowercase(), Normalizer.Form.NFD).replace(accents, "")
+
+    private fun JsonArray.field(index: Int) = get(index).jsonPrimitive.content
+
+    private fun JsonObject.field(key: String) = get(key)?.jsonPrimitive?.content.orEmpty()
+
+    @Volatile
+    private var cache: Pair<Long, JsonObject>? = null
+
+    private suspend fun catalogue(): JsonObject {
+        val now = System.nanoTime()
+        cache?.let { (time, data) -> if (now - time < 300_000_000_000L) return data }
+        return client.get("$baseUrl/wp/oeuvres").parseAs<JsonObject>().also { cache = now to it }
+    }
+
+    override suspend fun getPopularManga(page: Int) = listSeries(page, "populaire")
+
+    override suspend fun getLatestUpdates(page: Int) = listSeries(page, "recents")
+
+    override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList) = listSeries(
+        page,
+        filters.firstInstanceOrNull<SortFilter>()?.selected ?: "recents",
+        query,
+        filters,
+    )
+
+    private suspend fun listSeries(page: Int, sort: String, query: String = "", filters: FilterList = FilterList()): MangasPage {
+        val data = catalogue()
+        val types = data.getValue("types").jsonArray
+        val tags = data.getValue("genres").jsonArray.map { it.jsonArray.field(1) }
+        val wanted = filters.firstInstanceOrNull<GenreFilter>()?.checked.orEmpty().map(tags::indexOf)
+        val formats = filters.firstInstanceOrNull<OriginFilter>()?.checked.orEmpty()
+        val min = filters.firstInstanceOrNull<ChapterMinFilter>()?.value?.toIntOrNull() ?: 0
+        val max = filters.firstInstanceOrNull<ChapterMaxFilter>()?.value?.toIntOrNull() ?: 0
+        val rating = filters.firstInstanceOrNull<RatingFilter>()?.selected?.toDoubleOrNull() ?: 0.0
+        val status = filters.firstInstanceOrNull<StatusFilter>()?.selected
+        val term = query.trim().folded()
+
+        // The site distributes the complete catalogue as compact positional rows.
+        val rows = data.getValue("s").jsonArray.map { it.jsonArray }.filter { row ->
+            val type = types.field(row.field(5).toInt())
+            val count = row.field(11).toInt()
+            val finished = row.field(10) == "1"
+            type != "webnovel" && (formats.isEmpty() || type in formats) &&
+                count > 0 && count >= min && (max == 0 || count <= max) &&
+                row.field(9).toDouble() >= rating &&
+                (status != "termine" || finished) && (status != "en-cours" || !finished) &&
+                (term.isEmpty() || term in row.field(1).folded() || term in row.field(13).folded() || term in row.field(2)) &&
+                wanted.all { tag -> row[6].jsonArray.any { it.jsonPrimitive.content.toInt() == tag } }
+        }
+        val sorted = when (sort) {
+            "az" -> rows.sortedBy { it.field(1).lowercase() }
+            "notes" -> rows.sortedByDescending { it.field(9).toDouble() }
+            "populaire" -> rows.sortedByDescending { it.field(8).toLong() }
+            else -> rows.sortedByDescending { it.field(12).toLong() }
+        }
+        val items = sorted.drop((page - 1) * 50).take(50).map { row ->
+            SManga.create().apply {
+                url = row.field(2)
+                title = row.field(1)
+                thumbnail_url = cover(row.field(3), data.field("base"))
+            }
+        }
+        return MangasPage(items, sorted.size > page * 50)
+    }
+
+    override suspend fun fetchMangaUpdate(
+        manga: SManga,
+        chapters: List<SChapter>,
+        fetchDetails: Boolean,
+        fetchChapters: Boolean,
+    ): SMangaUpdate {
+        val slug = getMangaUrl(manga).trimEnd('/').substringAfterLast('/')
+        val data = client.get("$baseUrl/wp/serie/$slug").parseAs<JsonObject>()
+        if (fetchDetails) {
+            manga.title = data.getValue("t").jsonPrimitive.content
+            manga.thumbnail_url = cover(data.field("couv"))
+            manga.description = Jsoup.parseBodyFragment(data.field("synopsis")).text()
+            manga.author = data["auteurs"]?.jsonArray?.joinToString { it.jsonPrimitive.content }
+            manga.artist = data["artistes"]?.jsonArray?.joinToString { it.jsonPrimitive.content }
+            manga.genre = data["genres"]?.jsonArray?.joinToString { it.jsonObject.field("nom") }
+            manga.status = when (data.field("statut")) {
+                "on-going", "ongoing" -> SManga.ONGOING
+                "end", "completed", "termine" -> SManga.COMPLETED
+                else -> SManga.UNKNOWN
+            }
+        }
+        if (!fetchChapters) return SMangaUpdate(manga, chapters)
+        val list = data.getValue("chapitres").jsonArray.map { item ->
+            val entry = item.jsonObject
+            SChapter.create().apply {
+                url = "$slug/${entry.getValue("slug").jsonPrimitive.content}"
+                name = listOf(entry.field("nom"), entry.field("ext")).filter { it.isNotBlank() }.joinToString(" ")
+                date_upload = (entry.field("date").toLongOrNull() ?: 0L) * 1000L
+            }
+        }.distinctBy { it.url }
+        return SMangaUpdate(manga, list)
+    }
+
+    override suspend fun getPageList(chapter: SChapter): List<Page> {
+        val url = getChapterUrl(chapter)
+        val document = client.get(url).asJsoup()
+        return document.select("img[data-k]").map { image ->
+            image.absUrl("data-u").ifBlank { image.absUrl("src") }
+        }.filter { it.startsWith("https://") || it.startsWith("http://") }
+            .distinct()
+            .mapIndexed { index, image -> Page(index, url, image) }
+    }
 
     override val genres = listOf(
         "Action" to "action",
@@ -24,7 +166,6 @@ abstract class MangasOriginesFr : Origines() {
         "Art Martiaux" to "art-martiaux",
         "Aventure" to "aventure",
         "BL" to "bl",
-        "Boys" to "boys",
         "Combat" to "combat",
         "Comedy" to "comedy",
         "Comédie" to "comedie",
@@ -59,8 +200,8 @@ abstract class MangasOriginesFr : Origines() {
         "Religion" to "religion",
         "Returner" to "returner",
         "Romance" to "romance",
-        "Réincarnation" to "reincarnation",
         "Régression" to "regression",
+        "Réincarnation" to "reincarnation",
         "School life" to "school-life",
         "Sci-fi" to "sci-fi",
         "Seinen" to "seinen",

@@ -111,7 +111,7 @@ abstract class RimuScans :
         val target = value.toHttpUrlOrNull() ?: baseUrl.toHttpUrl().resolve(value)
             ?: throw IllegalArgumentException("Adresse Rimu Scans invalide")
         val current = baseUrl.toHttpUrl()
-        return if (target.host in setOf("rimuscan.fr", "www.rimuscan.fr", "rimuscans.com", "www.rimuscans.com", "rimu-scans.fr", "www.rimu-scans.fr")) {
+        return if (target.host in setOf("rimu-scans.com", "www.rimu-scans.com", "rimuscan.fr", "www.rimuscan.fr", "rimuscans.com", "www.rimuscans.com", "rimu-scans.fr", "www.rimu-scans.fr")) {
             target.newBuilder().scheme(current.scheme).host(current.host).build().toString()
         } else {
             target.toString()
@@ -148,7 +148,7 @@ abstract class RimuScans :
 
     override fun chapterListParse(response: Response): List<SChapter> {
         val document = response.asJsoup()
-        val slug = response.request.url.pathSegments.last()
+        val slug = response.request.url.pathSegments.last { it.isNotBlank() }
         val showPremium = preferences.getBoolean(SHOW_PREMIUM_KEY, SHOW_PREMIUM_DEFAULT)
 
         return collectChapters(document)
@@ -163,7 +163,7 @@ abstract class RimuScans :
     override fun pageListRequest(chapter: SChapter): Request = GET(getChapterUrl(chapter), headers)
 
     override fun pageListParse(response: Response): List<Page> {
-        val chapterNumber = response.request.url.pathSegments.last().toDoubleOrNull()
+        val chapterNumber = response.request.url.pathSegments.last { it.isNotBlank() }.toDoubleOrNull()
             ?: throw Exception("Numéro de chapitre absent de la requête")
 
         val chapters = collectChapters(response.asJsoup())

@@ -362,5 +362,19 @@
     "method": "original-official",
     "source": "https://upload.wikimedia.org/wikipedia/commons/c/c3/Webtoon_logo.png",
     "note": ""
+  },
+  {
+    "name": "scanmanga",
+    "size": [
+      512,
+      512
+    ],
+    "original_size": [
+      512,
+      512
+    ],
+    "method": "preserved-local",
+    "source": "assets/source-logos/scanmanga-icon.png",
+    "note": ""
   }
 ]
