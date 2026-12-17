@@ -91,7 +91,8 @@ abstract class MangasOriginesFr : Origines() {
 
         // The site distributes the complete catalogue as compact positional rows.
         val rows = data.getValue("s").jsonArray.map { it.jsonArray }.filter { row ->
-            val type = types.field(row.field(5).toInt())
+            // The catalogue uses -1 for unclassified series. Keep them visible without a type filter.
+            val type = types.getOrNull(row.field(5).toInt())?.jsonPrimitive?.content.orEmpty()
             val count = row.field(11).toInt()
             val finished = row.field(10) == "1"
             type != "webnovel" && (formats.isEmpty() || type in formats) &&

@@ -16,9 +16,9 @@ internal object SolarisCatalogue {
 
     fun parse(document: Document, host: String, query: String): List<Entry> {
         val root = document.selectFirst("main") ?: document
-        val cards = root.select("article.solaris-catalog-card")
+        val cards = root.select("article.solaris-catalog-card, article.sd-work")
         val links = if (cards.isNotEmpty()) {
-            cards.mapNotNull { it.selectFirst("h2 a[href], h3 a[href], a[class*=title][href]") }
+            cards.mapNotNull { it.selectFirst("a.sd-work__link[href], h2 a[href], h3 a[href], a[class*=title][href]") }
         } else {
             root.select("a[href]")
         }
@@ -30,7 +30,7 @@ internal object SolarisCatalogue {
             if (link.closest("aside") != null) return@mapNotNull null
 
             val card = link.closest("article") ?: link.parent() ?: link
-            val title = link.text().ifBlank {
+            val title = link.selectFirst("h3")?.text().orEmpty().ifBlank { link.text() }.ifBlank {
                 card.selectFirst("h2, h3, h4")?.text().orEmpty()
             }.ifBlank {
                 link.attr("title")
