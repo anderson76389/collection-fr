@@ -8,6 +8,7 @@ import eu.kanade.tachiyomi.multisrc.origines.Origines
 import eu.kanade.tachiyomi.multisrc.origines.RatingFilter
 import eu.kanade.tachiyomi.multisrc.origines.SortFilter
 import eu.kanade.tachiyomi.multisrc.origines.StatusFilter
+import eu.kanade.tachiyomi.network.HttpException
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.MangasPage
 import eu.kanade.tachiyomi.source.model.Page
@@ -24,6 +25,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Response
 import org.jsoup.Jsoup
 import java.text.Normalizer
 
@@ -115,6 +117,23 @@ abstract class MangasOriginesFr : Origines() {
         return MangasPage(items, sorted.size > page * 50)
     }
 
+    // Keep Mihon's stored URLs stable when the site changes a numeric prefix.
+    private val numericPrefix = Regex("^[0-9]{1,6}-")
+
+    private suspend fun requestSeries(slug: String, address: (String) -> String): Response {
+        try {
+            return client.get(address(slug))
+        } catch (error: HttpException) {
+            if (error.code != 404) throw error
+            val key = slug.replaceFirst(numericPrefix, "")
+            val replacement = catalogue().getValue("s").jsonArray.asSequence()
+                .map { it.jsonArray.field(2) }
+                .singleOrNull { it.replaceFirst(numericPrefix, "") == key }
+                ?.takeUnless { it == slug } ?: throw error
+            return client.get(address(replacement))
+        }
+    }
+
     override suspend fun fetchMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
@@ -122,7 +141,7 @@ abstract class MangasOriginesFr : Origines() {
         fetchChapters: Boolean,
     ): SMangaUpdate {
         val slug = getMangaUrl(manga).trimEnd('/').substringAfterLast('/')
-        val data = client.get("$baseUrl/wp/serie/$slug").parseAs<JsonObject>()
+        val data = requestSeries(slug) { "$baseUrl/wp/serie/$it" }.parseAs<JsonObject>()
         if (fetchDetails) {
             manga.title = data.getValue("t").jsonPrimitive.content
             manga.thumbnail_url = cover(data.field("couv"))
@@ -150,12 +169,13 @@ abstract class MangasOriginesFr : Origines() {
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
         val url = getChapterUrl(chapter)
-        val document = client.get(url).asJsoup()
+        val slug = url.removePrefix("$baseUrl/$mangaPath/").substringBefore('/')
+        val document = requestSeries(slug) { url.replaceFirst("/$mangaPath/$slug/", "/$mangaPath/$it/") }.asJsoup()
         return document.select("img[data-k]").map { image ->
             image.absUrl("data-u").ifBlank { image.absUrl("src") }
         }.filter { it.startsWith("https://") || it.startsWith("http://") }
             .distinct()
-            .mapIndexed { index, image -> Page(index, url, image) }
+            .mapIndexed { index, image -> Page(index, document.location(), image) }
     }
 
     override val genres = listOf(
