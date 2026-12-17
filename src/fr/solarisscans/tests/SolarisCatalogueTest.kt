@@ -11,6 +11,19 @@ class SolarisCatalogueTest {
     private val base = "https://$host/manga/"
 
     @Test
+    fun currentCardsKeepOnlyTheHeadingAsTitle() {
+        val document = Jsoup.parse(
+            """<main><article class="sd-work">
+                <a class="sd-work__link" href="/manga/example/">
+                    <h3>Example</h3><span>294 chapitres</span><p>Synopsis</p>
+                </a>
+            </article></main>""",
+            base,
+        )
+        assertEquals("Example", SolarisCatalogue.parse(document, host, "").single().title)
+    }
+
+    @Test
     fun ignoresStartButtonAndOrdersChapterNumbersNumerically() {
         val document = Jsoup.parse(
             """<a class="sw-button" href="chapitre-1/">Commencer la lecture</a>
