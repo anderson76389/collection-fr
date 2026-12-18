@@ -16,22 +16,13 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 
-/**
- * The site's reader creates the page-list request in JavaScript. Keep the
- * chapter navigation and API request in their respective browser origins,
- * then return the page list to Mihon's native image reader.
- *
- * The site's current reader flow is also documented in the upstream Scan-Manga
- * source (keiyoushi/extensions-source). No shared WebView changes are needed.
- */
+/** Observe the response of the chapter's own reader without interrupting or replaying it. */
 internal object ScanMangaReader {
     class ChallengeRequired : Exception("Cloudflare demande une vérification dans la WebView.")
 
     private class ChapterNotFound(val url: String) : IOException("Scan-Manga : page du chapitre HTTP 404 ($url).")
 
     data class CapturedResponse(val body: String, val chapterUrl: String)
-
-    private data class ReaderCall(val url: String, val body: String, val headers: JSONObject, val chapterUrl: String)
 
     private val readerSlot = Semaphore(1)
 
@@ -42,9 +33,9 @@ internal object ScanMangaReader {
         if (!readerSlot.tryAcquire(3, TimeUnit.SECONDS)) throw IOException("Scan-Manga : un autre chapitre est en cours de chargement.")
         return try {
             runBlocking {
-                val deadline = System.nanoTime() + 35.seconds.inWholeNanoseconds
-                val call = try {
-                    captureCall(chapterUrl, chapterId, userAgent, 35.seconds)
+                val deadline = System.nanoTime() + 20.seconds.inWholeNanoseconds
+                try {
+                    captureCall(chapterUrl, chapterId, userAgent, 20.seconds)
                 } catch (e: ChapterNotFound) {
                     val alternate = ScanMangaChapterUrls.alternateChapterUrl(chapterUrl) ?: throw e
                     if (e.url.toHttpUrlOrNull()?.host == alternate.toHttpUrl().host) throw e
@@ -52,7 +43,6 @@ internal object ScanMangaReader {
                     if (remaining <= Duration.ZERO) throw e
                     captureCall(alternate, chapterId, userAgent, remaining)
                 }
-                CapturedResponse(requestPages(call, userAgent), call.chapterUrl)
             }
         } finally {
             readerSlot.release()
@@ -64,46 +54,13 @@ internal object ScanMangaReader {
         chapterId: Int,
         userAgent: String,
         timeout: Duration,
-    ): ReaderCall {
+    ): CapturedResponse {
         val domain = chapterUrl.toHttpUrl().topPrivateDomain() ?: throw IOException("Domaine Scan-Manga invalide.")
-        val expectedHost = "bqj.$domain"
-        val expectedPath = "/lel/$chapterId.json"
-        val hook = """
-            (function () {
-                if (window.__collectionFrReaderObserver) return;
-                window.__collectionFrReaderObserver = true;
-                const original = window.fetch;
-                if (!original) return;
-                window.fetch = function(input, init) {
-                    let request;
-                    try {
-                        request = new Request(input, init);
-                        const url = new URL(request.url);
-                        if (request.method !== "POST" || url.protocol !== "https:" ||
-                            url.host !== "$expectedHost" || url.pathname !== "$expectedPath") {
-                            return original.apply(this, arguments);
-                        }
-                    } catch (_) {
-                        return original.apply(this, arguments);
-                    }
-                    // Capture before the cross-origin preflight. There is only one
-                    // page-list request: it is issued by the API-origin WebView.
-                    request.text().then(function(body) {
-                        window.__collectionFrReaderCall = {
-                            url: request.url, body: body,
-                            headers: Object.fromEntries(request.headers)
-                        };
-                    }).catch(function() {
-                        window.__collectionFrReaderCaptureFailed = true;
-                    });
-                    return new Promise(function() {});
-                };
-            })();
-        """.trimIndent()
+        val hook = ScanMangaObserver.script(chapterId)
 
         var lastState = "navigation"
         return try {
-            runWebView<ReaderCall>(timeout = timeout) {
+            runWebView<CapturedResponse>(timeout = timeout) {
                 javaScriptEnabled = true
                 domStorageEnabled = true
                 blockImages = true
@@ -115,7 +72,7 @@ internal object ScanMangaReader {
                     if (request.isForMainFrame) reject(IOException("Scan-Manga : " + error.description))
                 }
                 var reading = false
-                poll(500.milliseconds) {
+                poll(300.milliseconds) {
                     if (reading) return@poll
                     reading = true
                     evaluateJs(
@@ -129,7 +86,7 @@ internal object ScanMangaReader {
                                 challenge: !!window._cf_chl_opt || !!document.querySelector('#challenge-form'),
                                 warning: !!button,
                                 failed: !!window.__collectionFrReaderCaptureFailed,
-                                call: window.__collectionFrReaderCall || null
+                                reply: window.__collectionFrReply || null
                             });
                         })();""",
                     ) { result ->
@@ -156,119 +113,26 @@ internal object ScanMangaReader {
                             return@evaluateJs
                         }
                         if (data.optBoolean("failed")) {
-                            reject(IOException("Scan-Manga : impossible de lire la requête du lecteur."))
-                            return@evaluateJs
-                        }
-                        val call = data.optJSONObject("call") ?: return@evaluateJs
-                        val url = call.optString("url").toHttpUrlOrNull() ?: return@evaluateJs
-                        if (url.scheme != "https" || url.host != expectedHost || url.port != 443 ||
-                            url.encodedPath != expectedPath || url.username.isNotEmpty() || url.password.isNotEmpty()
-                        ) {
-                            reject(IOException("Scan-Manga : adresse de l'API du lecteur inattendue."))
+                            reject(IOException("Scan-Manga : impossible de lire la réponse du lecteur."))
                             return@evaluateJs
                         }
                         if (ScanMangaChapterUrls.chapterId(currentUrl.toString()) != chapterId) return@evaluateJs
-                        val body = call.optString("body")
-                        if (body.isBlank() || body.length > 65536) {
-                            reject(IOException("Scan-Manga : requête du lecteur vide ou invalide."))
-                            return@evaluateJs
-                        }
-                        val originalHeaders = call.optJSONObject("headers") ?: JSONObject()
-                        val requestHeaders = JSONObject()
-                        for (name in listOf("accept", "content-type", "source", "token")) {
-                            if (originalHeaders.has(name)) requestHeaders.put(name, originalHeaders.optString(name))
-                        }
-                        resolve(ReaderCall(url.toString(), body, requestHeaders, currentUrl.toString()))
-                    }
-                }
-                // Apply the navigation header only to this chapter, never to the
-                // application's shared WebView profile or unrelated sources.
-                loadUrl(chapterUrl, mapOf("X-Requested-With" to ""))
-            }
-        } catch (e: WebViewTimeoutException) {
-            throw IOException("Scan-Manga : aucune requête du lecteur ($lastState). Vérifiez l'accès dans la WebView.", e)
-        }
-    }
-
-    private suspend fun requestPages(call: ReaderCall, userAgent: String): String {
-        val apiUrl = call.url.toHttpUrl()
-        val apiOrigin = "https://${apiUrl.host}"
-        val payload = JSONObject()
-            .put("url", call.url)
-            .put("headers", call.headers)
-            .put("body", call.body)
-            .toString()
-        val script = """
-            (function(call) {
-                if (location.origin !== "$apiOrigin") return;
-                if (document.readyState === "loading" || window.__collectionFrApiStarted) return;
-                if (window._cf_chl_opt || document.querySelector('#challenge-form')) {
-                    window.__collectionFrApiReply = {challenge: true};
-                    return;
-                }
-                window.__collectionFrApiStarted = true;
-                fetch(call.url, {
-                    method: "POST",
-                    mode: "same-origin",
-                    redirect: "error",
-                    credentials: "omit",
-                    headers: Object.assign({}, call.headers, {"X-Requested-With": "XMLHttpRequest"}),
-                    body: call.body
-                }).then(function(response) {
-                    return response.text().then(function(body) {
-                        return {status: response.status, body: body};
-                    });
-                }).catch(function() {
-                    return {status: 0, body: ""};
-                }).then(function(reply) {
-                    window.__collectionFrApiReply = reply;
-                });
-            })($payload);
-        """.trimIndent()
-
-        return try {
-            runWebView<String>(timeout = 25.seconds) {
-                javaScriptEnabled = true
-                domStorageEnabled = true
-                blockImages = true
-                if (this.userAgent != userAgent) this.userAgent = userAgent
-                onReceivedError { request, error ->
-                    if (request.isForMainFrame) reject(IOException("Scan-Manga : API du lecteur : " + error.description))
-                }
-                onPageFinished { evaluateJs(script) }
-                var reading = false
-                poll(500.milliseconds) {
-                    if (reading) return@poll
-                    reading = true
-                    evaluateJs(
-                        """(function() {
-                            if (location.origin !== "$apiOrigin") return null;
-                            return JSON.stringify(window.__collectionFrApiReply || null);
-                        })();""",
-                    ) { result ->
-                        reading = false
-                        val snapshot = result.parseAs<String?>() ?: return@evaluateJs
-                        if (snapshot == "null") return@evaluateJs
-                        val data = JSONObject(snapshot)
-                        if (data.optBoolean("challenge") || data.optInt("status") == 403) {
-                            reject(ChallengeRequired())
-                            return@evaluateJs
-                        }
-                        val status = data.optInt("status")
-                        val body = data.optString("body")
-                        if (status == 200 && body.isNotBlank()) {
-                            resolve(body)
-                        } else {
-                            reject(IOException("Scan-Manga : API du lecteur HTTP $status" + if (body.isBlank()) " vide." else "."))
+                        val reply = data.optJSONObject("reply") ?: return@evaluateJs
+                        val code = reply.optInt("status")
+                        val body = reply.optString("body")
+                        when {
+                            code == 403 -> reject(ChallengeRequired())
+                            code == 0 -> reject(IOException("Scan-Manga : connexion au lecteur interrompue."))
+                            code != 200 -> reject(IOException("Scan-Manga : erreur HTTP $code du lecteur."))
+                            body.isBlank() -> reject(IOException("Scan-Manga : le lecteur a renvoyé une liste vide."))
+                            else -> resolve(CapturedResponse(body, currentUrl.toString()))
                         }
                     }
                 }
-                // The public API origin can have an HTTP 403 root document;
-                // do not confuse it with a Cloudflare challenge on the POST.
-                loadUrl("$apiOrigin/")
+                loadUrl(chapterUrl)
             }
         } catch (e: WebViewTimeoutException) {
-            throw IOException("Scan-Manga : délai dépassé lors de la récupération des pages.", e)
+            throw IOException("Scan-Manga : le lecteur ne répond pas ($lastState). Ouvrez le chapitre dans la WebView pour vérifier son accès.", e)
         }
     }
 }
