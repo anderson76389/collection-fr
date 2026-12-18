@@ -9,10 +9,31 @@ import java.util.Locale
 internal object SolarisCatalogue {
     data class Entry(val title: String, val url: String, val cover: Element?)
 
-    // The start-reading button links to chapter 1 above the actual list.
-    fun chapterLinks(document: Document) = document.select("a[href]").filterNot { it.hasClass("sw-button") }
+    fun chapterLinks(document: Document): List<Element> {
+        // Never mix navigation, recommendations or "Commencer" with real rows.
+        val rows = document.select("article.sw-chapter a.sw-chapter__link[href], [data-chapter-grid] a.sw-chapter__link[href]")
+        if (rows.isNotEmpty() || document.selectFirst("[data-chapter-grid], article.sw-chapter") != null) return rows
+        return document.select("a[href]").filterNot {
+            it.hasClass("sw-button") || it.text().contains("Commencer la lecture", ignoreCase = true)
+        }
+    }
 
-    fun chapterNumber(value: String) = value.replace('-', '.').replace(',', '.').toFloatOrNull()
+    private val labelNumber = Regex("""(?i)\b(?:chapitre|chap|ch)\.?\s*#?\s*(\d+(?:[.,]\d+)?)""")
+    private val slugNumber = Regex("""(?i)(?:^|/)chapitre-(\d+(?:[.,-]\d+)?)""")
+
+    fun chapterNumber(value: String) = value.trim().replace('-', '.').replace(',', '.').toFloatOrNull()?.takeIf { it.isFinite() }
+
+    fun numberFor(name: String, url: String): Float? {
+        val label = labelNumber.find(name)?.groupValues?.get(1)
+        val slug = slugNumber.find(url.substringBefore('?').substringBefore('#'))?.groupValues?.get(1)
+        return label?.let(::chapterNumber) ?: slug?.let(::chapterNumber)
+    }
+
+    fun <T> newestFirst(rows: List<T>, name: (T) -> String, url: (T) -> String, number: (T) -> Float) = rows
+        .distinctBy { url(it).substringBefore('#').substringBefore('?').trimEnd('/') }
+        .map { row -> row to (numberFor(name(row), url(row)) ?: number(row).takeIf { it.isFinite() && it >= 0 }) }
+        .sortedByDescending { it.second }
+        .map { it.first }
 
     fun parse(document: Document, host: String, query: String): List<Entry> {
         val root = document.selectFirst("main") ?: document

@@ -89,14 +89,11 @@ abstract class DassouScan :
     }
 
     private fun parseCatalogue(document: Document): MangasPage {
-        val mangas = document.select("article.dsc-cat-card").map { element ->
+        val mangas = DassouCatalogue.entries(document).map { entry ->
             SManga.create().apply {
-                title = element.attr("data-title")
-                    .ifEmpty { element.selectFirst(".dsc-cat-card__title a")?.text().orEmpty() }
-                    .ifEmpty { throw Exception("Title is empty") }
-                setUrlWithoutDomain(element.selectFirst("a.dsc-cat-card__cover-link, .dsc-cat-card__title a, a.dsc-cat-card__open")!!.absUrl("href"))
-
-                thumbnail_url = element.selectFirst(".dsc-cat-card__cover img")?.attr("abs:src")
+                title = entry.title
+                setUrlWithoutDomain(entry.url)
+                thumbnail_url = entry.cover
             }
         }
 
@@ -111,7 +108,7 @@ abstract class DassouScan :
         if (url.host != baseUrl.toHttpUrl().host) {
             return null
         }
-        if (url.pathSegments.firstOrNull() != "manga" || url.pathSegments.size != 2) {
+        if (url.pathSegments.firstOrNull() != "manga" || url.pathSegments.count { it.isNotBlank() } != 2) {
             return null
         }
         return parseMangaDetails(document(url.toString()))
@@ -149,8 +146,9 @@ abstract class DassouScan :
             if (isPremium && hidePremium) {
                 return@mapNotNull null
             }
+            val link = element.selectFirst("a.dsc-manga-chapter-block__title-link[href]") ?: return@mapNotNull null
             SChapter.create().apply {
-                val link = element.selectFirst("a.dsc-manga-chapter-block__title-link")!!
+                element.attr("data-chapter-num").replace(',', '.').toFloatOrNull()?.let { chapter_number = it }
 
                 setUrlWithoutDomain(link.absUrl("href"))
                 name = buildString {
@@ -167,7 +165,7 @@ abstract class DassouScan :
                     dateFormat.tryParseDate(dateStr, zoneId)
                 }
             }
-        }.reversed()
+        }.distinctBy { it.url }.reversed().sortedByDescending { it.chapter_number }
     }
 
     // =============================== Pages ===============================
