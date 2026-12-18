@@ -129,7 +129,8 @@ internal object ScanMangaReader {
                         }
                     }
                 }
-                loadUrl(chapterUrl)
+                // Keep navigation consistent with headersBuilder, without leaking the app package.
+                loadUrl(chapterUrl, mapOf("X-Requested-With" to "", "Accept-Language" to "fr-FR,fr;q=0.9"))
             }
         } catch (e: WebViewTimeoutException) {
             throw IOException("Scan-Manga : le lecteur ne répond pas ($lastState). Ouvrez le chapitre dans la WebView pour vérifier son accès.", e)

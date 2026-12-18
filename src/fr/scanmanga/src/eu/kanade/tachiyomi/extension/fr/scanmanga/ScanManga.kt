@@ -1,7 +1,6 @@
 package eu.kanade.tachiyomi.extension.fr.scanmanga
 
 import android.util.Base64
-import android.webkit.WebSettings
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.MangasPage
@@ -10,7 +9,6 @@ import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.HttpSource
 import keiyoushi.annotation.Source
-import keiyoushi.utils.applicationContext
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.inflate
 import keiyoushi.utils.parseAs
@@ -84,15 +82,8 @@ abstract class ScanManga : HttpSource() {
         }
         .build()
 
-    // Match the user agent of the installed Android WebView across both HTTP and
-    // the reader. A hard-coded desktop UA differs from the real verified browser.
-    private val readerUserAgent by lazy { WebSettings.getDefaultUserAgent(applicationContext) }
-
-    private val readerHeaders by lazy {
-        headers.newBuilder()
-            .set("User-Agent", readerUserAgent)
-            .build()
-    }
+    // Use the same session identity for the series, chapter navigation and pages.
+    private val readerUserAgent by lazy { requireNotNull(headers["User-Agent"]) }
 
     override fun headersBuilder(): Headers.Builder = super.headersBuilder()
         .add("upgrade-insecure-requests", "1")
@@ -371,7 +362,7 @@ abstract class ScanManga : HttpSource() {
     override fun imageRequest(page: Page): Request {
         // Scan-Manga's image CDN expects the same CORS/XHR headers as its web reader,
         // not a browser image-navigation request (which can return HTTP 403).
-        val imgHeaders = readerHeaders.newBuilder()
+        val imgHeaders = headers.newBuilder()
             .set("Accept", "*/*")
             .set("Sec-Fetch-Mode", "cors")
             .set("Sec-Fetch-Dest", "empty")
