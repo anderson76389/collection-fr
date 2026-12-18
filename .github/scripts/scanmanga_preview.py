@@ -46,7 +46,7 @@ def check_reader(adb, ui, tap, cards, texts, catalogue_state, result):
         tap(target)
         time.sleep(8)
         counters = []
-        for attempt in range(5):
+        for attempt in range(7):
             state = ui(f"reader-{index}-{attempt}")
             prompt = next((n for n in state.iter("node") if n.get("text") == "Got it"), None) if state is not None else None
             if prompt is not None:
@@ -78,7 +78,7 @@ def check_reader(adb, ui, tap, cards, texts, catalogue_state, result):
                 if min(contrast) > 12 and change > 9 and not {"Retry", "No pages found"}.intersection(texts(after)):
                     passed.append(label)
                 break
-        if not rows(state):
+        if not rows(state) and any("ReaderActivity" in line for line in adb("shell", "dumpsys", "activity", "activities").splitlines() if "mResumedActivity" in line or "topResumedActivity" in line):
             adb("shell", "input", "keyevent", "4")
             time.sleep(3)
         detail = ui(f"return-{index}")
