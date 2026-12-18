@@ -19,9 +19,18 @@ def rows(tree):
 
 def check_reader(adb, ui, tap, cards, texts, catalogue_state, result):
     state = catalogue_state("popular")
-    if not cards(state):
-        return "catalogue_unavailable"
-    card = next((c for c in cards(state) if any("Swordmaster" in t for t in texts(c))), None)
+    def reference(tree):
+        return next((c for c in cards(tree) if any("Swordmaster" in t and "Youngest" in t for t in texts(c))), None)
+
+    card = reference(state)
+    if card is None and state is not None:
+        search = next((node for node in state.iter("node") if node.get("content-desc") == "Search"), None)
+        if search is not None:
+            tap(search)
+            adb("shell", "input", "text", "Swordmaster")
+            adb("shell", "input", "keyevent", "66")
+            state = catalogue_state("search")
+            card = reference(state)
     if card is None:
         return "reference_series_missing"
     tap(card)
