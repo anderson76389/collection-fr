@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.extension.fr.dassouscan
 
 import androidx.preference.PreferenceScreen
 import androidx.preference.SwitchPreferenceCompat
+import eu.kanade.tachiyomi.network.HttpException
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.MangasPage
@@ -18,7 +19,10 @@ import keiyoushi.utils.tryParseDate
 import keiyoushi.utils.tryParseDateTime
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.Request
 import org.jsoup.nodes.Document
+import java.io.IOException
+import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -31,7 +35,45 @@ abstract class DassouScan :
     private val preferences by getPreferencesLazy()
     private val documents = RecentDocuments()
 
-    private suspend fun document(url: String): Document = documents.get(url) { client.get(url).asJsoup() }
+    private suspend fun document(url: String): Document = documents.get(url) {
+        val referer = if ("/chapitre-" in url) url.substringBeforeLast("/chapitre-") else "$baseUrl/catalogue"
+        val page = client.get(url, headers.newBuilder().set("Referer", referer).build()).asJsoup()
+        if (page.selectFirst("#challenge-form, #cf-challenge-running") != null || page.title().startsWith("Just a moment")) {
+            throw IOException("Dassou Scan demande une vérification dans la WebView.")
+        }
+        if ("/chapitre-" !in url && !DassouCatalogue.isWork(page)) {
+            throw IOException("Fiche Dassou Scan absente. Ouvrez la série dans la WebView pour vérifier son accès.")
+        }
+        page
+    }
+
+    private suspend fun workDocument(manga: SManga): Document {
+        val url = getMangaUrl(manga)
+        try {
+            return document(url)
+        } catch (error: HttpException) {
+            if (error.code != 404 && error.code != 410) throw error
+            val title = manga.title.trim()
+            if (title.isBlank()) throw error
+            val search = "$baseUrl/catalogue".toHttpUrl().newBuilder().addQueryParameter("q", title).build()
+            val replacement = DassouCatalogue.findExact(client.get(search).asJsoup(), title)
+                ?.takeUnless { it.trimEnd('/') == url.trimEnd('/') } ?: throw error
+            return document(siteUrl(replacement))
+        }
+    }
+
+    private fun siteUrl(path: String): String {
+        val url = baseUrl.toHttpUrl().resolve(path) ?: throw IOException("Lien Dassou Scan invalide.")
+        require(url.host.removePrefix("www.") == baseUrl.toHttpUrl().host)
+        return url.newBuilder().scheme("https").host(baseUrl.toHttpUrl().host).fragment(null).build().toString()
+    }
+
+    override fun getMangaUrl(manga: SManga): String {
+        val url = siteUrl(manga.url).toHttpUrl()
+        return url.newBuilder().query(null).encodedPath(url.encodedPath.substringBefore("/chapitre-").trimEnd('/')).build().toString()
+    }
+
+    override fun getChapterUrl(chapter: SChapter) = siteUrl(chapter.url)
 
     private val hidePremium: Boolean
         get() = preferences.getBoolean(PREF_HIDE_PREMIUM, true)
@@ -121,63 +163,59 @@ abstract class DassouScan :
         fetchChapters: Boolean,
     ): SMangaUpdate {
         if (!fetchDetails && !fetchChapters) return SMangaUpdate(manga, chapters)
-        val document = document(getMangaUrl(manga))
+        val document = workDocument(manga)
         return SMangaUpdate(
-            if (fetchDetails) parseMangaDetails(document) else manga,
-            if (fetchChapters) parseChapterList(document) else chapters,
+            if (fetchDetails) parseMangaDetails(document).apply { url = manga.url } else manga,
+            if (fetchChapters) parseChapterList(document).ifEmpty { chapters } else chapters,
         )
     }
 
     private fun parseMangaDetails(document: Document): SManga = SManga.create().apply {
         setUrlWithoutDomain(document.location())
-        title = document.selectFirst("h1")?.text()?.takeIf { it.isNotEmpty() } ?: throw Exception("Manga title is missing")
-        description = document.selectFirst(".dsc-mf__synopsis-text")?.text()
+        title = document.selectFirst("h1.dsc-mf__title")?.text()?.takeIf { it.isNotBlank() }
+            ?: document.selectFirst("main h1, h1")?.text()?.takeIf { it.isNotBlank() }
+            ?: document.selectFirst("meta[property=og:title]")?.attr("content")?.substringBefore(" — ")
+            ?: throw IOException("Fiche Dassou Scan indisponible. Vérifiez la page dans la WebView.")
+        val synopsis = document.selectFirst(".dsc-mf__synopsis-text, [data-dsc-mf-synopsis]")
+        description = synopsis?.attr("data-full")?.ifBlank { synopsis.text() }
+            ?: document.selectFirst("meta[name=description]")?.attr("content")
+        status = when (document.selectFirst(".dsc-mf__status")?.text()?.lowercase()) {
+            "en cours" -> SManga.ONGOING
+            "terminé", "terminée" -> SManga.COMPLETED
+            else -> SManga.UNKNOWN
+        }
         genre = document.select(".dsc-mf__tags a.dsc-mf__tag").joinToString { it.text() }
 
-        thumbnail_url = document.selectFirst(".dsc-mf__cover img")?.attr("abs:src")
+        thumbnail_url = document.selectFirst(".dsc-mf__cover img")?.absUrl("src")
+            ?: document.selectFirst("meta[property=og:image]")?.absUrl("content")
     }
 
     // ============================= Chapters ==============================
 
     private fun parseChapterList(document: Document): List<SChapter> {
-        return document.select("div.dsc-manga-chapter-block:not(:has(a[href*=/inscription/]))").mapNotNull { element ->
-            val isPremium = element.hasClass("chapter--locked") ||
-                element.selectFirst(".dsc-ch-hl__access--premium, a.is-locked") != null
-            if (isPremium && hidePremium) {
-                return@mapNotNull null
-            }
-            val link = element.selectFirst("a.dsc-manga-chapter-block__title-link[href]") ?: return@mapNotNull null
+        val entries = DassouCatalogue.chapters(document)
+        val visible = entries.filterNot { it.locked && hidePremium }
+        return visible.map { entry ->
             SChapter.create().apply {
-                element.attr("data-chapter-num").replace(',', '.').toFloatOrNull()?.let { chapter_number = it }
-
-                setUrlWithoutDomain(link.absUrl("href"))
-                name = buildString {
-                    if (isPremium) {
-                        append("🔒 ")
-                    }
-                    append(element.selectFirst(".chapter-title")?.ownText() ?: link.text())
-                }
-
-                val dateStr = element.selectFirst(".chapter-info")?.text() ?: ""
-                date_upload = if (dateStr.contains("à")) {
-                    dateTimeFormat.tryParseDateTime(dateStr, zoneId)
-                } else {
-                    dateFormat.tryParseDate(dateStr, zoneId)
-                }
+                setUrlWithoutDomain(entry.url)
+                name = if (entry.locked) "🔒 ${entry.name}" else entry.name
+                entry.number?.let { chapter_number = it }
+                date_upload = runCatching { OffsetDateTime.parse(entry.timestamp).toInstant().toEpochMilli() }.getOrNull()
+                    ?: if ('à' in entry.date) dateTimeFormat.tryParseDateTime(entry.date, zoneId) else dateFormat.tryParseDate(entry.date, zoneId)
             }
-        }.distinctBy { it.url }.reversed().sortedByDescending { it.chapter_number }
-    }
-
-    // =============================== Pages ===============================
-
-    override suspend fun getPageList(chapter: SChapter): List<Page> {
-        val document = document(getChapterUrl(chapter))
-
-        return document.select("#dsc-chapter-reader-content .dsc-chapter-strip-img").mapIndexed { i, img ->
-            val url = img.attr("abs:data-src").ifEmpty { img.attr("abs:src") }
-            Page(i, imageUrl = url)
         }
     }
+
+    override suspend fun getPageList(chapter: SChapter): List<Page> {
+        val url = getChapterUrl(chapter)
+        val images = DassouCatalogue.pages(document(url))
+        if (images.isEmpty()) throw IOException("Aucune page disponible. Vérifiez l’accès au chapitre dans la WebView.")
+        return images.mapIndexed { index, image -> Page(index, url, image) }
+    }
+
+    override fun imageRequest(page: Page): Request = super.imageRequest(page).newBuilder()
+        .header("Referer", page.url.ifBlank { "$baseUrl/" })
+        .build()
 
     companion object {
         private const val PREF_HIDE_PREMIUM = "pref_hide_premium"
