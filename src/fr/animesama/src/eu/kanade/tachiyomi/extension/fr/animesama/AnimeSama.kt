@@ -122,7 +122,8 @@ abstract class AnimeSama : HttpSource() {
 
     // ========================= Chapters =========================
     override fun fetchChapterList(manga: SManga): Observable<List<SChapter>> {
-        return client.newCall(chapterListRequest(manga))
+        val request = chapterListRequest(manga)
+        return client.newCall(request)
             .asObservableSuccess()
             .flatMap { response ->
                 val url = response.request.url
