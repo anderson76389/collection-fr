@@ -40,6 +40,25 @@ class SolarisCatalogueTest {
     }
 
     @Test
+    fun sortsCachedAndLiveRowsWithoutIncludingTheHeroOrSidebar() {
+        val doc = Jsoup.parse(
+            """<a href="chapitre-1/">Lire</a>
+                <aside><a href="chapitre-700/">Autre série</a></aside>
+                <div data-chapter-grid>
+                    <a class="sw-chapter__link" href="chapitre-12-vf/">Chapitre 12</a>
+                    <a class="sw-chapter__link" href="chapitre-2-5/">Chapitre 2,5</a>
+                    <a class="sw-chapter__link" href="chapitre-1/">Chapitre 1</a>
+                </div>""",
+            base,
+        )
+        val links = SolarisCatalogue.chapterLinks(doc)
+        assertEquals(3, links.size)
+        val saved = listOf("chapitre-1" to "Commencer la lecture") + links.map { it.attr("href") to it.text() }
+        val ordered = SolarisCatalogue.newestFirst(saved, { it.second }, { it.first }, { Float.NaN })
+        assertEquals(listOf("chapitre-12-vf/", "chapitre-2-5/", "chapitre-1"), ordered.map { it.first })
+    }
+
+    @Test
     fun keepsServerResultsMatchedByAlternativeTitle() {
         val doc = Jsoup.parse(
             """<main class="discover">

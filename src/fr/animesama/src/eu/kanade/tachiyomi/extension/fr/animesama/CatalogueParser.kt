@@ -13,7 +13,12 @@ internal fun parseCatalogue(document: Document, containerSelector: String, suffi
         val link = card.selectFirst("a.as-carte-lien[href], a[href]")?.absUrl("href")?.takeIf(String::isNotBlank)
             ?: card.absUrl("data-url").takeIf(String::isNotBlank)
             ?: return@mapNotNull null
-        val url = if (suffix.isEmpty()) link else link.trimEnd('/').removeSuffix(suffix.trimEnd('/'))
+        val url = if (suffix.isEmpty()) {
+            link
+        } else {
+            card.absUrl("data-url").takeIf { it.isNotBlank() }
+                ?: link.trimEnd('/').removeSuffix(suffix.trimEnd('/'))
+        }
         val image = card.selectFirst(".as-carte-image img, img")
         val cover = card.absUrl("data-img").takeIf(String::isNotBlank)
             ?: image?.absUrl("data-src")?.takeIf(String::isNotBlank)
@@ -23,3 +28,10 @@ internal fun parseCatalogue(document: Document, containerSelector: String, suffi
     val hasNext = document.selectFirst("#list_pagination .pagi-actuelle + a, #list_pagination > a.bg-sky-900 + a") != null
     return CatalogueResult(entries, hasNext)
 }
+
+private val scanPanelPattern = Regex("""panneauScan\s*\(\s*["']([^"']+)["']\s*,\s*["']([^"']+)["']\s*\)""")
+
+internal fun scanPanels(document: Document): List<MatchResult> = document.select("script")
+    .flatMap { script -> scanPanelPattern.findAll(script.data().replace(Regex("""(?s)/\*.*?\*/"""), "")).toList() }
+    .filter { it.groupValues[2].trim('/').endsWith("/vf") }
+    .distinctBy { it.groupValues[2].trim('/') }

@@ -52,9 +52,10 @@ abstract class AnimeSama : HttpSource() {
     // ========================= Search =========================
     override fun fetchSearchManga(page: Int, query: String, filters: FilterList): Observable<MangasPage> {
         val url = query.toHttpUrlOrNull()
-        if (url != null && url.host == baseUrl.toHttpUrl().host && url.pathSegments.contains("catalogue")) {
-            val path = url.encodedPath.removeSuffix("/").substringBefore("/scan")
-            val mangaUrl = url.newBuilder().encodedPath("$path/").build()
+        if (url != null && url.host in setOf(baseUrl.toHttpUrl().host, "anime-sama.to") && url.pathSegments.firstOrNull() == "catalogue") {
+            val slug = url.pathSegments.getOrNull(1)?.takeIf { it.isNotBlank() }
+                ?: return super.fetchSearchManga(page, query, filters)
+            val mangaUrl = baseUrl.toHttpUrl().newBuilder().addPathSegment("catalogue").addPathSegment(slug).addPathSegment("").build()
             return client.newCall(GET(mangaUrl, headers))
                 .asObservableSuccess()
                 .map { response ->
@@ -84,14 +85,7 @@ abstract class AnimeSama : HttpSource() {
 
     private fun detailsParse(response: Response): SManga? {
         val document = response.asJsoup()
-        val scanPanelContent = getScanPanelContent(document)
-
-        val numberOfScans = scanPanelContent.count { line ->
-            val matchResult = SCAN_PANEL_REGEX.find(line)
-            matchResult != null && !matchResult.groupValues[2].contains("va")
-        }
-
-        if (numberOfScans == 0) return null
+        if (scanPanels(document).isEmpty()) return null
 
         return SManga.create().apply {
             populateMangaDetails(document)
@@ -133,12 +127,10 @@ abstract class AnimeSama : HttpSource() {
             .flatMap { response ->
                 val url = response.request.url
                 val document = response.asJsoup()
-                val scanPanelContent = getScanPanelContent(document)
+                val scanPanelContent = scanPanels(document)
 
-                val observables = scanPanelContent.mapNotNull { line ->
-                    val matchResult = SCAN_PANEL_REGEX.find(line) ?: return@mapNotNull null
+                val observables = scanPanelContent.map { matchResult ->
                     val (scanTitle, scanUrl) = matchResult.destructured
-                    if (scanUrl.contains("va")) return@mapNotNull null
 
                     val scanlatorGroup = scanTitle.replace(SCANS_REGEX, "").trim()
                     val subMangaRequest = GET(
@@ -245,7 +237,10 @@ abstract class AnimeSama : HttpSource() {
 
     // ========================= Pages =========================
     override fun pageListRequest(chapter: SChapter): Request {
-        val url = (baseUrl + chapter.url).toHttpUrl()
+        val url = baseUrl.toHttpUrl().resolve(chapter.url)?.let { original ->
+            require(original.host in setOf("anime-sama.to", baseUrl.toHttpUrl().host))
+            original.newBuilder().scheme("https").host(baseUrl.toHttpUrl().host).build()
+        } ?: throw IOException("Adresse de chapitre Anime-Sama invalide")
         val chapterId = url.queryParameter("id")
         return GET(url.newBuilder().fragment(chapterId).build(), headers)
     }
@@ -259,7 +254,7 @@ abstract class AnimeSama : HttpSource() {
         val imageCount = apiImageCountJson[chapterId] ?: 0
 
         return (1..imageCount).map { index ->
-            Page(index, imageUrl = "$baseUrl/s2/scans/$title/$chapterId/$index.jpg")
+            Page(index - 1, imageUrl = "$baseUrl/s2/scans/$title/$chapterId/$index.jpg")
         }
     }
 
@@ -321,12 +316,7 @@ abstract class AnimeSama : HttpSource() {
         return MangasPage(mangas, catalogue.hasNextPage)
     }
 
-    private fun getScanPanelContent(document: Document): List<String> {
-        val scriptContent = document.select("script:containsData(panneauScan(\"nom\", \"url\"))").toString()
-        return scriptContent.split(";").drop(1)
-    }
-
-    private fun Document.getWorkTitle(): String = selectFirst("#titreOeuvre")?.textNodes()?.firstOrNull()?.wholeText ?: ""
+    private fun Document.getWorkTitle(): String = selectFirst("#titreOeuvre")?.textNodes()?.firstOrNull()?.wholeText?.trim() ?: ""
 
     private fun createChapter(chapterName: String, id: Int, title: String, scanlatorGroup: String, chapterUrl: HttpUrl): SChapter = SChapter.create().apply {
         name = "Chapitre $chapterName"
@@ -335,7 +325,6 @@ abstract class AnimeSama : HttpSource() {
     }
 
     companion object {
-        private val SCAN_PANEL_REGEX = """panneauScan\("(.+?)", "(.+?)"\)""".toRegex()
         private val CREATE_LIST_REGEX = """creerListe\((\d+,\s*\d+)\)""".toRegex()
         private val NEW_SP_REGEX = """newSP\((\d+(\.\d+)?|"(.*?)")\)""".toRegex()
         private val SCANS_REGEX = """(Scans|\(|\))""".toRegex()

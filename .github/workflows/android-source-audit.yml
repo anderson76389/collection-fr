@@ -31,8 +31,8 @@ jobs:
       - name: Test published APKs in Mihon
         env:
           SOURCE_AUDIT_PUBLISHED_ONLY: "1"
-          SOURCE_AUDIT_LIMIT: "6"
-          SOURCE_AUDIT_ONLY: "solarisscans,mangasoriginesfr,rimuscans,scanmanga,scanvf,mangascantrad"
+          SOURCE_AUDIT_LIMIT: "8"
+          SOURCE_AUDIT_ONLY: "animesama,dassouscan,solarisscans,mangasoriginesfr,rimuscans,scanmanga,scanvf,mangascantrad"
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 35

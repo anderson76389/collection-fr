@@ -131,9 +131,13 @@ abstract class SolarisScans :
     ): SMangaUpdate {
         val document = client.get(getMangaUrl(manga)).asJsoup()
         val updatedManga = if (fetchDetails) parseDetails(document, manga.url) else manga
-        // Extra chapter pages live behind ?chapters_page=N, so only fetch them when asked.
         val updatedChapters = if (fetchChapters) {
-            fetchAllChapters(document).ifEmpty { chapters }
+            SolarisCatalogue.newestFirst(
+                fetchAllChapters(document).ifEmpty { chapters },
+                { it.name },
+                { it.url },
+                { it.chapter_number },
+            )
         } else {
             chapters
         }
@@ -206,7 +210,7 @@ abstract class SolarisScans :
                 accumulate(parseChapters(fragment))
                 page++
             }
-            return chapters.sortedByDescending { it.chapter_number }
+            return chapters
         }
         val pageMeta = firstPage.selectFirst(".sz-ri-chapter-page-meta")?.text().orEmpty()
         val metaPages = CHAPTER_PAGE_COUNT_REGEX.find(pageMeta)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1
@@ -229,7 +233,7 @@ abstract class SolarisScans :
                 break
             }
         }
-        return chapters.sortedByDescending { it.chapter_number }
+        return chapters
     }
 
     private fun parseChapters(document: Document): List<Pair<SChapter, Boolean>> {
@@ -244,7 +248,7 @@ abstract class SolarisScans :
             }
 
             val number = element.attr("data-number").ifBlank { segments.last().removePrefix("chapitre-") }
-            val baseName = element.selectFirst(".sw-chapter__link h3, .sz-ri-chapter-body strong, strong")?.textOrNull()
+            val baseName = element.selectFirst(".sw-chapter__content h3, h3, .sz-ri-chapter-body strong, strong")?.textOrNull()
                 ?: element.textOrNull()?.takeIf { "chapitre" in it.lowercase() }
                 ?: "Chapitre ${number.replace('-', '.').replace(',', '.')}"
             val isPremium = element.classNames().any { "premium" in it.lowercase() } ||
@@ -256,7 +260,7 @@ abstract class SolarisScans :
                     if (isPremium) append("🔒 ")
                     append(baseName)
                 }
-                SolarisCatalogue.chapterNumber(number)?.let { chapter_number = it }
+                (SolarisCatalogue.numberFor(baseName, url) ?: SolarisCatalogue.chapterNumber(number))?.let { chapter_number = it }
                 date_upload = element.attr("data-recent").toLongOrNull()?.times(1000L) ?: 0L
             }
             chapter to isPremium
