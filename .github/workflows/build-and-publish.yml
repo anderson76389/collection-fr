@@ -127,7 +127,6 @@ jobs:
             :src:fr:poseidonscans
             :src:fr:raijinscans
             :src:fr:bdplus
-            :src:fr:solarisscans
             :src:all:saymanhwa
           )
           tasks=()
