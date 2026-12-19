@@ -59,11 +59,12 @@ internal object ScanMangaReader {
         val hook = ScanMangaObserver.script(chapterId)
 
         var lastState = "navigation"
+        var verificationPending = false
         return try {
             runWebView<CapturedResponse>(timeout = timeout) {
                 javaScriptEnabled = true
                 domStorageEnabled = true
-                blockImages = true
+                blockImages = false
                 if (this.userAgent != userAgent) this.userAgent = userAgent
                 val origins = setOf("https://$domain", "https://*.$domain")
                 injectAtDocumentStart(hook, origins)
@@ -96,10 +97,10 @@ internal object ScanMangaReader {
                         val currentUrl = data.optString("url").toHttpUrlOrNull() ?: return@evaluateJs
                         if (currentUrl.topPrivateDomain() != domain) return@evaluateJs
                         lastState = data.optString("ready")
-                        if (data.optBoolean("challenge") || data.optInt("status") == 403) {
-                            reject(ChallengeRequired())
-                            return@evaluateJs
-                        }
+                        // Allow the site's intermediate page to finish its own navigation.
+                        // A plain HTTP 403 is not evidence of an interactive verification.
+                        verificationPending = data.optBoolean("challenge") && data.isNull("reply")
+                        if (verificationPending || lastState == "loading") return@evaluateJs
                         if (data.optInt("status") == 404) {
                             reject(ChapterNotFound(currentUrl.toString()))
                             return@evaluateJs
@@ -121,7 +122,6 @@ internal object ScanMangaReader {
                         val code = reply.optInt("status")
                         val body = reply.optString("body")
                         when {
-                            code == 403 -> reject(ChallengeRequired())
                             code == 0 -> reject(IOException("Scan-Manga : connexion au lecteur interrompue."))
                             code != 200 -> reject(IOException("Scan-Manga : erreur HTTP $code du lecteur."))
                             body.isBlank() -> reject(IOException("Scan-Manga : le lecteur a renvoyé une liste vide."))
@@ -129,9 +129,11 @@ internal object ScanMangaReader {
                         }
                     }
                 }
-                loadUrl(chapterUrl)
+                // Keep navigation consistent with headersBuilder, without leaking the app package.
+                loadUrl(chapterUrl, mapOf("X-Requested-With" to "", "Accept-Language" to "fr-FR,fr;q=0.9"))
             }
         } catch (e: WebViewTimeoutException) {
+            if (verificationPending) throw ChallengeRequired()
             throw IOException("Scan-Manga : le lecteur ne répond pas ($lastState). Ouvrez le chapitre dans la WebView pour vérifier son accès.", e)
         }
     }

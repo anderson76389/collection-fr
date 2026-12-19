@@ -46,8 +46,11 @@ class ScanMangaPublicSearchTest {
     fun chapterAddressesPreserveLegacyIdsAndExplicitHosts() {
         val path = "/lecture-en-ligne/Example_123.html"
         assertEquals(path, ScanMangaChapterUrls.storageUrl(base, "https://m.scan-manga.com$path"))
-        assertEquals("$base$path", ScanMangaChapterUrls.resolve(base, path))
-        assertEquals("$base$path", ScanMangaChapterUrls.resolve(base, "https://m.scan-manga.com$path"))
+        val mobile = "https://m.scan-manga.com$path"
+        assertEquals(mobile, ScanMangaChapterUrls.resolve(base, path))
+        assertEquals("$base$path", ScanMangaChapterUrls.resolve(base, "$base$path"))
+        assertEquals("$mobile?view=1", ScanMangaChapterUrls.resolve(base, "$path?view=1"))
+        assertEquals(mobile, ScanMangaChapterUrls.resolve(base, mobile))
         val explicit = "https://reader.scan-manga.com$path"
         assertEquals(explicit, ScanMangaChapterUrls.storageUrl(base, explicit))
         assertEquals(explicit, ScanMangaChapterUrls.resolve(base, explicit))
