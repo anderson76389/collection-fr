@@ -99,7 +99,7 @@ internal object ScanMangaReader {
                         lastState = data.optString("ready")
                         // Allow the site's intermediate page to finish its own navigation.
                         // A plain HTTP 403 is not evidence of an interactive verification.
-                        verificationPending = data.optBoolean("challenge")
+                        verificationPending = data.optBoolean("challenge") && data.isNull("reply")
                         if (verificationPending || lastState == "loading") return@evaluateJs
                         if (data.optInt("status") == 404) {
                             reject(ChapterNotFound(currentUrl.toString()))
