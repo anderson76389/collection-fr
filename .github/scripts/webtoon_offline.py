@@ -94,7 +94,7 @@ def verify(adb, ui, tap, cards, texts, catalogue_state, result):
     before = counter(state)
     first = frame()
     for i, gesture in enumerate([
-        ("tap", "945", "960"), ("tap", "135", "960"),
+        ("tap", "135", "960"), ("tap", "135", "960"), ("tap", "945", "960"), ("tap", "945", "960"),
         ("swipe", "910", "960", "140", "960", "360"),
         ("swipe", "140", "960", "910", "960", "360"),
         ("swipe", "540", "1550", "540", "400", "480"),
