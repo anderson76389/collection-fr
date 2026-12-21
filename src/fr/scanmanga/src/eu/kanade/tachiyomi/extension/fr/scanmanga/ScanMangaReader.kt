@@ -1,10 +1,17 @@
 package eu.kanade.tachiyomi.extension.fr.scanmanga
 
+import android.app.AlertDialog
 import android.os.Looper
+import android.view.ViewGroup
+import keiyoushi.utils.NativeWebViewApi
 import keiyoushi.utils.WebViewTimeoutException
 import keiyoushi.utils.parseAs
 import keiyoushi.utils.runWebView
+import keiyoushi.utils.ui.topActivity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
@@ -33,9 +40,9 @@ internal object ScanMangaReader {
         if (!readerSlot.tryAcquire(3, TimeUnit.SECONDS)) throw IOException("Scan-Manga : un autre chapitre est en cours de chargement.")
         return try {
             runBlocking {
-                val deadline = System.nanoTime() + 20.seconds.inWholeNanoseconds
+                val deadline = System.nanoTime() + 65.seconds.inWholeNanoseconds
                 try {
-                    captureCall(chapterUrl, chapterId, userAgent, 20.seconds)
+                    captureCall(chapterUrl, chapterId, userAgent, 65.seconds)
                 } catch (e: ChapterNotFound) {
                     val alternate = ScanMangaChapterUrls.alternateChapterUrl(chapterUrl) ?: throw e
                     if (e.url.toHttpUrlOrNull()?.host == alternate.toHttpUrl().host) throw e
@@ -49,6 +56,7 @@ internal object ScanMangaReader {
         }
     }
 
+    @OptIn(NativeWebViewApi::class)
     private suspend fun captureCall(
         chapterUrl: String,
         chapterId: Int,
@@ -60,6 +68,8 @@ internal object ScanMangaReader {
 
         var lastState = "navigation"
         var verificationPending = false
+        var verification: AlertDialog? = null
+        val started = System.nanoTime()
         return try {
             runWebView<CapturedResponse>(timeout = timeout) {
                 javaScriptEnabled = true
@@ -68,12 +78,23 @@ internal object ScanMangaReader {
                 if (this.userAgent != userAgent) this.userAgent = userAgent
                 val origins = setOf("https://$domain", "https://*.$domain")
                 injectAtDocumentStart(hook, origins)
+                onPageStarted { url ->
+                    val target = url.toHttpUrlOrNull()
+                    if (target == null || target.scheme != "https" || target.topPrivateDomain() != domain) {
+                        stopLoading()
+                        reject(IOException("Scan-Manga : redirection externe refusée."))
+                    }
+                }
                 onPageFinished { evaluateJs(hook) }
                 onReceivedError { request, error ->
                     if (request.isForMainFrame) reject(IOException("Scan-Manga : " + error.description))
                 }
                 var reading = false
                 poll(300.milliseconds) {
+                    if (verification == null && (System.nanoTime() - started).nanoseconds >= 20.seconds) {
+                        reject(IOException("Scan-Manga : délai de chargement du chapitre dépassé."))
+                        return@poll
+                    }
                     if (reading) return@poll
                     reading = true
                     evaluateJs(
@@ -84,7 +105,7 @@ internal object ScanMangaReader {
                                 url: location.href,
                                 ready: document.readyState,
                                 status: performance.getEntriesByType('navigation')[0]?.responseStatus || 0,
-                                challenge: !!window._cf_chl_opt || !!document.querySelector('#challenge-form'),
+                                challenge: !!window.__collectionFrVerification || !!document.querySelector('#challenge-form'),
                                 warning: !!button,
                                 failed: !!window.__collectionFrReaderCaptureFailed,
                                 reply: window.__collectionFrReply || null
@@ -100,17 +121,37 @@ internal object ScanMangaReader {
                         // Allow the site's intermediate page to finish its own navigation.
                         // A plain HTTP 403 is not evidence of an interactive verification.
                         verificationPending = data.optBoolean("challenge") && data.isNull("reply")
-                        if (verificationPending || lastState == "loading") return@evaluateJs
+                        if (lastState == "loading") return@evaluateJs
+                        if (verificationPending || data.optBoolean("warning")) {
+                            if (verification == null) {
+                                withNativeWebView { view ->
+                                    val activity = runCatching { topActivity() }.getOrNull()
+                                    if (activity == null || !activity.javaClass.name.endsWith(".ReaderActivity")) {
+                                        reject(ChallengeRequired())
+                                        return@withNativeWebView
+                                    }
+                                    // Let the reader complete the site's own check in this same tab.
+                                    // Never auto-confirm a challenge or an age warning.
+                                    val dialog = AlertDialog.Builder(activity)
+                                        .setTitle("Scan-Manga · " + currentUrl.host)
+                                        .setView(view)
+                                        .setNegativeButton("Annuler") { _, _ -> reject(IOException("Vérification annulée.")) }
+                                        .setOnCancelListener { reject(IOException("Vérification annulée.")) }
+                                        .create()
+                                    verification = dialog
+                                    dialog.setCanceledOnTouchOutside(false)
+                                    dialog.show()
+                                    dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                                }
+                            }
+                            return@evaluateJs
+                        }
                         if (data.optInt("status") == 404) {
                             reject(ChapterNotFound(currentUrl.toString()))
                             return@evaluateJs
                         }
                         if (data.optInt("status") >= 400) {
                             reject(IOException("Scan-Manga : page du chapitre HTTP " + data.optInt("status")))
-                            return@evaluateJs
-                        }
-                        if (data.optBoolean("warning")) {
-                            reject(IOException("Scan-Manga : confirmez l'avertissement dans la WebView du chapitre puis réessayez."))
                             return@evaluateJs
                         }
                         if (data.optBoolean("failed")) {
@@ -135,6 +176,10 @@ internal object ScanMangaReader {
         } catch (e: WebViewTimeoutException) {
             if (verificationPending) throw ChallengeRequired()
             throw IOException("Scan-Manga : le lecteur ne répond pas ($lastState). Ouvrez le chapitre dans la WebView pour vérifier son accès.", e)
+        } finally {
+            withContext(NonCancellable + Dispatchers.Main) {
+                verification?.dismiss()
+            }
         }
     }
 }

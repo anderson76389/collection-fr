@@ -55,8 +55,21 @@ def check_reader(adb, ui, tap, cards, texts, catalogue_state, result):
         tap(target)
         time.sleep(8)
         counters = []
-        for attempt in range(7):
+        for attempt in range(15):
             state = ui(f"reader-{index}-{attempt}")
+            if any("Scan-Manga · " in t for t in texts(state)):
+                print("INTERACTIVE_VERIFICATION", label, flush=True)
+                # No interaction with the website. Only dismiss the native dialog if still pending.
+                if attempt >= 5:
+                    cancel = next((n for n in state.iter("node") if n.get("text", "").lower() == "annuler"
+                                   and n.get("resource-id") == "android:id/button2"), None)
+                    if cancel is not None:
+                        tap(cancel)
+                        time.sleep(3)
+                        state = ui(f"cancel-{index}")
+                        break
+                time.sleep(4)
+                continue
             prompt = next((n for n in state.iter("node") if n.get("text") == "Got it"), None) if state is not None else None
             if prompt is not None:
                 tap(prompt)

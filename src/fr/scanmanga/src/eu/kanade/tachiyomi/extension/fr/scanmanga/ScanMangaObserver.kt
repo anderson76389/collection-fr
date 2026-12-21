@@ -5,6 +5,15 @@ internal object ScanMangaObserver {
         (function () {
             if (window !== window.top || window.__collectionFrReaderObserver) return;
             window.__collectionFrReaderObserver = true;
+            // A plain error document can also have Cloudflare metadata.
+            const checkPage = () => {
+                window.__collectionFrVerification = !!window._cf_chl_opt?.cType;
+            };
+            if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', checkPage, {once: true});
+            } else {
+                checkPage();
+            }
             const matches = function (url) {
                 try {
                     const target = new URL(url, location.href);
