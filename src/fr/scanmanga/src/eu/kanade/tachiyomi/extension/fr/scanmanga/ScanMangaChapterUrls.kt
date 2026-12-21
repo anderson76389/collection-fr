@@ -19,12 +19,12 @@ internal object ScanMangaChapterUrls {
     fun resolve(baseUrl: String, storedUrl: String): String {
         val base = baseUrl.toHttpUrl()
         val chapter = base.resolve(storedUrl) ?: throw IOException("Scan-Manga : adresse du chapitre invalide.")
-        // Do not rewrite any other explicitly published chapter host.
-        return if (chapter.host == "m.${base.host.removePrefix("www.")}") {
-            chapter.newBuilder().host(base.host).build().toString()
-        } else {
-            chapter.toString()
+        // Mihon stores relative chapter IDs. Go directly to the mobile reader
+        // for those IDs, preserving explicit links, encoding and query parameters.
+        if (storedUrl.startsWith("/") && !storedUrl.startsWith("//") && chapter.host == "www.scan-manga.com") {
+            return alternateChapterUrl(chapter.toString()) ?: chapter.toString()
         }
+        return chapter.toString()
     }
 
     // Only the two historical hosts are equivalent. Never guess a different chapter
