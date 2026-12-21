@@ -93,8 +93,13 @@ def verify(adb, ui, tap, cards, texts, catalogue_state, result):
         return [v for v in texts(tree) if re.fullmatch(r"\d+\s*/\s*\d+", v)]
     before = counter(state)
     first = frame()
-    for i in range(4):
-        shell("input", "swipe", "540", "1550", "540", "400", "480")
+    for i, gesture in enumerate([
+        ("tap", "945", "960"), ("tap", "135", "960"),
+        ("swipe", "910", "960", "140", "960", "360"),
+        ("swipe", "140", "960", "910", "960", "360"),
+        ("swipe", "540", "1550", "540", "400", "480"),
+    ]):
+        shell("input", *gesture)
         time.sleep(3)
         after = ui("offline-scroll" + str(i))
         second = frame()
