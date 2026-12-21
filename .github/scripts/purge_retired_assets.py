@@ -12,7 +12,7 @@ from maintain_github_history import (
 RETIRED_ASSET = re.compile(
     r"(?i)^(?:MAKOFF-|tachiyomi-)(?:(?:all|fr|en|es)\.)?"
     r"(?:manhuarm|banana-?scan|epsilon-?scan|soft-?epsilon-?scan|"
-    r"crunchyscan(?:unoriginal)?|harmony-?scans?|japscan|sushiscan(?:fr)?|phenixscans|scan-?reader|banchan-?scan|solaris-?scans?)"
+    r"crunchyscan(?:unoriginal)?|harmony-?scans?|japscan|sushiscan(?:fr)?|phenixscans|scan-?reader|banchan-?scan|solaris-?scans?|cosplay-?tele|say-?manhwa)"
     r"-v\d+(?:\.\d+)+\.(?:apk|jar)$"
 )
 
