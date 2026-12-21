@@ -14,20 +14,6 @@
     "note": ""
   },
   {
-    "name": "cosplaytele",
-    "size": [
-      512,
-      512
-    ],
-    "original_size": [
-      512,
-      512
-    ],
-    "method": "preserved-local",
-    "source": "assets/source-logos/cosplaytele-icon.png",
-    "note": ""
-  },
-  {
     "name": "flamecomics",
     "size": [
       512,
@@ -81,20 +67,6 @@
     ],
     "method": "preserved-local",
     "source": "assets/source-logos/olympusscanlation-icon.png",
-    "note": ""
-  },
-  {
-    "name": "saymanhwa",
-    "size": [
-      512,
-      512
-    ],
-    "original_size": [
-      512,
-      512
-    ],
-    "method": "preserved-local",
-    "source": "assets/source-logos/saymanhwa-icon.png",
     "note": ""
   },
   {
@@ -333,20 +305,6 @@
     ],
     "method": "preserved-local",
     "source": "assets/source-logos/scanvf-icon.png",
-    "note": ""
-  },
-  {
-    "name": "solarisscans",
-    "size": [
-      512,
-      512
-    ],
-    "original_size": [
-      512,
-      512
-    ],
-    "method": "preserved-local",
-    "source": "assets/source-logos/solarisscans-icon.png",
     "note": ""
   },
   {

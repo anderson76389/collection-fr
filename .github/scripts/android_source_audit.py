@@ -115,7 +115,7 @@ def main():
     download(INDEX_URL, OUT / "index.json")
     index = json.loads((OUT / "index.json").read_text())
     assert index["signingKey"] == SIGNING_KEY
-    candidates = {slug: "src/fr/" + slug for slug in ("rimuscans", "solarisscans", "scanvf", "mangascantrad")}
+    candidates = {slug: "src/fr/" + slug for slug in ("rimuscans", "scanvf", "mangascantrad")}
     all_extensions = index["extensionList"]["extensions"]
     selected = {slug for slug in os.environ.get("SOURCE_AUDIT_ONLY", "").split(",") if slug}
     certificate = SIGNING_KEY
@@ -127,7 +127,7 @@ def main():
         certificate = preview
         candidates = {"scanmanga": "src/fr/scanmanga"}
     if PUBLISHED_ONLY:
-        assert len(all_extensions) == 27, "Unexpected published catalogue count"
+        assert len(all_extensions) == 24, "Unexpected published catalogue count"
         assert selected, "Published audit requires an explicit batch"
         extensions = [e for e in all_extensions if e["packageName"].split(".")[-1] in selected]
         assert len(extensions) == len(selected), "Missing or duplicate selected package"
@@ -136,6 +136,12 @@ def main():
         for ext in extensions:
             module = Path(candidates[ext["packageName"].split(".")[-1]])
             info = json.loads((module / "build/keiyoushi-source-info.json").read_text())
+            if preview:
+                assert info["packageName"] == "eu.kanade.tachiyomi.extension.fr.scanmangatest"
+                assert str(info["sources"][0]["id"]) != "2062108502806113139"
+                ext["packageName"] = info["packageName"]
+                ext["sources"][0]["name"] = "Scan-Manga Test"
+                selected = {"scanmangatest"}
             ext["versionCode"] = str(info["versionCode"])
             ext["versionName"] = str(info["versionName"])
             ext["resources"]["apkUrl"] = next((module / "build/outputs/apk/release").glob("*.apk")).resolve().as_uri()

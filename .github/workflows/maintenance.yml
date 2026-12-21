@@ -35,7 +35,7 @@ jobs:
   housekeeping:
     # The script itself verifies the newest release and every active download URL.
     # Run even if a post-publication housekeeping step failed.
-    if: github.ref == 'refs/heads/main' && (github.event_name != 'push' || github.event.before != '3f2a342c52f42ed0d721e42257f3ddc279d9547e')
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'push' || github.event.before != 'd2cca049fcb18c286268b16033ad460a57e88122')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

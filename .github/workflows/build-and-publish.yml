@@ -121,14 +121,11 @@ jobs:
             :src:fr:mangaball
             :src:all:flamecomics
             :src:all:hivescans
-            :src:all:cosplaytele
             :src:fr:scanmanga
             :src:fr:webtoons
             :src:fr:poseidonscans
             :src:fr:raijinscans
             :src:fr:bdplus
-            :src:fr:solarisscans
-            :src:all:saymanhwa
           )
           tasks=()
           for module in "${modules[@]}"; do

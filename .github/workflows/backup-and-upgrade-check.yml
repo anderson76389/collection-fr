@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   offline-backup:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    if: (github.event_name != 'push' || github.event.before != 'd2cca049fcb18c286268b16033ad460a57e88122') && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
     name: Full Git bundle and indexed APK/JAR backup
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -47,8 +47,8 @@ jobs:
           if-no-files-found: error
 
   android-upgrade:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before != '3f2a342c52f42ed0d721e42257f3ddc279d9547e') || github.event.workflow_run.conclusion == 'success'
-    name: 27 signed APK update checks and emulator installs
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before != 'd2cca049fcb18c286268b16033ad460a57e88122') || github.event.workflow_run.conclusion == 'success'
+    name: 24 signed APK update checks and emulator installs
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
@@ -94,7 +94,7 @@ jobs:
           }
           download_apks "$OLD_TAG" upgrade/old
           download_apks "$NEW_TAG" upgrade/new
-      - name: Validate all 27 retained APK packages, signatures, versions and source identifiers
+      - name: Validate all 24 retained APK packages, signatures, versions and source identifiers
         run: |
           python3 .github/scripts/verify_android_upgrade.py \
             --old-index upgrade/old-index.json \
@@ -129,9 +129,9 @@ jobs:
           if-no-files-found: warn
 
   cleanup-merged-branches:
-    name: Clean up reviewed branches after the first verified backup
+    name: Clean up reviewed branches after a verified backup
     needs: offline-backup
-    if: github.event_name == 'push' && github.event.before == 'dd014f657508ce416c4a0ee5e0bf0a2a9c58c6fd'
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -146,18 +146,20 @@ jobs:
           set -euo pipefail
           repo="$GITHUB_REPOSITORY"
           gh api --paginate "repos/$repo/pulls?state=open&per_page=100" --jq '.[] | .base.ref, .head.ref' > "$RUNNER_TEMP/in-use"
-          for number in 49 51 52 53 55 56 57 60 62 63 64 66 71 78 79 80 81 82 83 84 85 86 87 88 89 90 92 93 94 95 97 99; do
-            pr=$(gh api "repos/$repo/pulls/$number")
-            jq -e --arg repo "$repo" '.merged and .base.ref == "main" and .head.repo.full_name == $repo' <<< "$pr" >/dev/null
+          gh api --paginate "repos/$repo/pulls?state=closed&base=main&per_page=100" --jq '.[] | select(.merged_at and .head.repo.full_name == .base.repo.full_name) | {number,head:{ref:.head.ref,sha:.head.sha}} | @json' > "$RUNNER_TEMP/merged"
+          git ls-remote --heads origin > "$RUNNER_TEMP/heads"
+          while read -r pr; do
+            number=$(jq -r .number <<< "$pr")
             branch=$(jq -r .head.ref <<< "$pr")
             sha=$(jq -r .head.sha <<< "$pr")
+            [[ "$branch" == fix/* || "$branch" == audit/* || "$branch" == maintenance/* ]] || continue
             [[ "$branch" != main && "$branch" != repo && "$sha" =~ ^[0-9a-f]{40}$ ]]
             if grep -Fqx -- "$branch" "$RUNNER_TEMP/in-use"; then continue; fi
             ref="refs/heads/$branch"
-            current=$(git ls-remote --heads origin "$ref" | cut -f1)
+            current=$(awk -v ref="$ref" '$2 == ref {print $1}' "$RUNNER_TEMP/heads")
             if [[ "$current" != "$sha" ]]; then continue; fi
             protected=$(gh api "repos/$repo/branches/${branch//\//%2F}" --jq .protected)
             if [[ "$protected" != false ]]; then continue; fi
             git push --force-with-lease="$ref:$sha" origin ":$ref"
             echo "Removed $branch at $sha (merged PR #$number)" >> "$GITHUB_STEP_SUMMARY"
-          done
+          done < "$RUNNER_TEMP/merged"

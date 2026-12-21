@@ -25,11 +25,26 @@ jobs:
       - name: Build a local candidate without the publishing key
         run: |
           test ! -f signingkey.jks
+          # Isolate the temporary app and source from the installed production extension.
+          sed -i -e 's/name = "Scan-Manga"/name = "Scan-Manga Test"\n    pkgName = "fr.scanmangatest"/' -e '/id = 2062108502806113139L/d' src/fr/scanmanga/build.gradle.kts
           ./gradlew --no-daemon :src:fr:scanmanga:assembleRelease
           cert="$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | sed -nE 's/.*SHA256: *([0-9A-F:]+).*/\1/p' | tr -d ':' | tr A-F a-f)"
           [[ "$cert" =~ ^[0-9a-f]{64}$ ]]
           echo "SCANMANGA_PREVIEW_CERT=$cert" >> "$GITHUB_ENV"
           python -m pip install Pillow
+          cp src/fr/scanmanga/build/outputs/apk/release/*.apk Scan-Manga-Test.apk
+          aapt=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)
+          "$aapt" dump badging Scan-Manga-Test.apk > app-info.txt
+          grep -F "package: name='eu.kanade.tachiyomi.extension.fr.scanmangatest'" app-info.txt
+          grep -F "application-label:'MAKOFF: Scan-Manga Test'" app-info.txt
+          sha256sum Scan-Manga-Test.apk
+      - name: Keep isolated candidate for manual verification
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Scan-Manga-Test
+          path: Scan-Manga-Test.apk
+          retention-days: 7
+          if-no-files-found: error
       - name: Enable emulator acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
