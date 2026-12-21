@@ -169,6 +169,12 @@ def main():
     preference("set", "source_languages", items=["fr", "all"])
     preference("set", "__APP_STATE_trusted_extensions", items=[
         e["packageName"] + ":" + e["versionCode"] + ":" + SIGNING_KEY for e in extensions])
+    offline = os.environ.get("TEST_WEBTOON_OFFLINE") == "1"
+    if offline:
+        assert selected == {"webtoons"} and PUBLISHED_ONLY
+        preference("boolean", "pref_download_only_over_wifi_key", "false")
+        preference("boolean", "save_chapter_as_cbz", "true")
+        ET.SubElement(root, "string", name="__APP_STATE_storage_dir").text = "file:///data/user/0/app.mihon/files"
     test_preferences = OUT / "test-preferences.xml"
     ET.ElementTree(root).write(test_preferences, encoding="utf-8", xml_declaration=True)
     adb("push", str(test_preferences), "/data/local/tmp/audit-prefs.xml")
@@ -263,6 +269,10 @@ def main():
                 return state
 
             tap(found)
+            if offline:
+                from webtoon_offline import verify
+                result["status"] = verify(adb, ui, tap, cards, texts, catalogue_state, result)
+                continue
             state = catalogue_state("popular")
             popular_titles = [t for card in cards(state) for t in texts(card)]
             query = next((word for title in popular_titles for word in re.findall(r"[A-Za-z0-9]{3,24}", title)
