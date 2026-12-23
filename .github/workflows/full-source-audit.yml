@@ -23,7 +23,7 @@ jobs:
       index_ref: ${{ steps.batch.outputs.index_ref }}
       batches: ${{ steps.batch.outputs.batches }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: repo
           persist-credentials: false
@@ -59,7 +59,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.batches) }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Verify the audit script syntax
@@ -87,7 +87,7 @@ jobs:
           script: python3 .github/scripts/android_source_audit.py
       - name: Preserve audit evidence even when a source fails
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: published-source-audit-${{ matrix.batch }}
           path: |
@@ -103,10 +103,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: published-source-audit-*
           path: reports
@@ -117,7 +117,7 @@ jobs:
           INDEX_REF: ${{ needs.plan.outputs.index_ref }}
         run: |
           python3 .github/scripts/monthly_report.py >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: rapport-mensuel-mihon
