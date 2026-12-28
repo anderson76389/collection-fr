@@ -1,12 +1,6 @@
 name: Verify Android updates and prepare offline backup
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/backup-and-upgrade-check.yml"
-      - ".github/scripts/verify_android_upgrade.py"
-      - ".github/scripts/create_offline_snapshot.py"
   schedule:
     - cron: "17 3 * * 1"
   workflow_run:
@@ -24,7 +18,7 @@ concurrency:
 
 jobs:
   offline-backup:
-    if: (github.event_name != 'push' || github.event.before != 'd2cca049fcb18c286268b16033ad460a57e88122') && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     name: Full Git bundle and indexed APK/JAR backup
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -47,8 +41,8 @@ jobs:
           if-no-files-found: error
 
   android-upgrade:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before != 'd2cca049fcb18c286268b16033ad460a57e88122') || github.event.workflow_run.conclusion == 'success'
-    name: 24 signed APK update checks and emulator installs
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    name: Signed APK update checks and emulator installs
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
@@ -94,7 +88,7 @@ jobs:
           }
           download_apks "$OLD_TAG" upgrade/old
           download_apks "$NEW_TAG" upgrade/new
-      - name: Validate all 24 retained APK packages, signatures, versions and source identifiers
+      - name: Validate all retained APK packages, signatures, versions and source identifiers
         run: |
           python3 .github/scripts/verify_android_upgrade.py \
             --old-index upgrade/old-index.json \

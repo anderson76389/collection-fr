@@ -13,6 +13,8 @@ import shutil
 import subprocess
 from urllib.parse import unquote, urlsplit
 
+from catalogue import EXPECTED_COUNT, RETIRED_PACKAGES
+
 
 def command(*args: str) -> str:
     proc = subprocess.run(args, text=True, capture_output=True, check=False, timeout=120)
@@ -56,29 +58,25 @@ def compare(old_index: dict, new_index: dict, old_dir: Path, new_dir: Path, repo
     assert re.fullmatch(r"[a-f0-9]{64}", expected_cert), "Invalid signing certificate digest"
     old = {r["packageName"]: r for r in old_index["extensionList"]["extensions"]}
     new = {r["packageName"]: r for r in new_index["extensionList"]["extensions"]}
-    retired = {"eu.kanade.tachiyomi.extension.all.manhuarm", "eu.kanade.tachiyomi.extension.fr.manhuarm", "eu.kanade.tachiyomi.extension.fr.scanreader", "eu.kanade.tachiyomi.extension.fr.banchanscan", "eu.kanade.tachiyomi.extension.fr.solarisscans", "eu.kanade.tachiyomi.extension.all.cosplaytele", "eu.kanade.tachiyomi.extension.all.saymanhwa"}
-    assert not (new.keys() & retired), "Retired package in current index"
-    old = {pkg: record for pkg, record in old.items() if pkg not in retired}
-    scan = "eu.kanade.tachiyomi.extension.fr.scanmanga"
-    assert len(new) == 24 and scan in new and old.keys() == new.keys(), (
+    assert not (new.keys() & RETIRED_PACKAGES), "Retired package in current index"
+    old = {pkg: record for pkg, record in old.items() if pkg not in RETIRED_PACKAGES}
+    assert len(new) == EXPECTED_COUNT and old.keys() == new.keys(), (
         "Unexpected package set change after excluding explicitly retired sources"
     )
     apksigner, aapt = tools()
     entries = []
     for pkg in sorted(new):
-        prior, current = old.get(pkg), new[pkg]
-        old_ids = {str(s["id"]) for s in prior["sources"]} if prior else {"2062108502806113139"}
+        prior, current = old[pkg], new[pkg]
+        old_ids = {str(s["id"]) for s in prior["sources"]}
         new_ids = {str(s["id"]) for s in current["sources"]}
         assert old_ids == new_ids, f"Source IDs changed for {pkg}"
-        previous_code, next_code = int(prior["versionCode"]) if prior else 0, int(current["versionCode"])
+        previous_code, next_code = int(prior["versionCode"]), int(current["versionCode"])
         assert previous_code <= next_code, f"Downgrade detected for {pkg}"
-        old_apk = get_asset(old_dir, prior, "apkUrl", repo, old_tag) if prior else None
+        old_apk = get_asset(old_dir, prior, "apkUrl", repo, old_tag)
         new_apk = get_asset(new_dir, current, "apkUrl", repo, new_tag)
         for label, apk, expected_version in (
             ("old", old_apk, previous_code), ("new", new_apk, next_code)
         ):
-            if apk is None:
-                continue
             output = command(apksigner, "verify", "--print-certs", str(apk))
             match = re.search(
                 r"(?:V[1-9] Signer|Signer #\d+): certificate SHA-256 digest:\s*([0-9a-fA-F:]+)", output
@@ -102,7 +100,7 @@ def compare(old_index: dict, new_index: dict, old_dir: Path, new_dir: Path, repo
             "old_version": previous_code,
             "new_version": next_code,
             "source_ids": sorted(old_ids),
-            "old_apk": old_apk.name if old_apk else None,
+            "old_apk": old_apk.name,
             "new_apk": new_apk.name,
             "signature_sha256": expected_cert,
         })
@@ -119,8 +117,7 @@ def install_updates(entries: list[dict], old_dir: Path, new_dir: Path):
     for i, entry in enumerate(entries, 1):
         pkg = entry["package"]
         # adb install -r uses Android's in-place upgrade path, never uninstall.
-        if entry["old_apk"]:
-            command(adb, "install", "-r", str(old_dir / entry["old_apk"]))
+        command(adb, "install", "-r", str(old_dir / entry["old_apk"]))
         command(adb, "install", "-r", str(new_dir / entry["new_apk"]))
         current = command(adb, "shell", "dumpsys", "package", pkg)
         installed = re.search(r"\bversionCode=(\d+)", current)

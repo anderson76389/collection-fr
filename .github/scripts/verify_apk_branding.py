@@ -1,19 +1,17 @@
 """Check the actual Android APK labels and package versions before publication."""
-import ast
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 
+from catalogue import EXPECTED_MODULES
+
 root = Path(os.environ["SOURCE_DIR"])
 sdk = Path(os.environ["ANDROID_HOME"])
 aapt = sorted((sdk / "build-tools").glob("*/aapt2"))[-1]
 verified = 0
-publisher = ast.parse((root / ".github/scripts/publish_index.py").read_text())
-modules = next(ast.literal_eval(node.value) for node in publisher.body
-               if isinstance(node, ast.Assign)
-               and any(isinstance(t, ast.Name) and t.id == "EXPECTED_MODULES" for t in node.targets))
+modules = EXPECTED_MODULES
 for metadata_file in sorted(root.glob("src/*/*/build/keiyoushi-source-info.json")):
     if metadata_file.parent.parent.relative_to(root).as_posix() not in modules:
         continue

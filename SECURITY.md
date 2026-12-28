@@ -17,6 +17,17 @@ Les APK et JAR publics et l'index Mihon doivent rester disponibles. Ne jamais mo
 - Dans Actions, utiliser les permissions de lecture par défaut. Les workflows de publication et de maintenance déclarent explicitement leurs permissions nécessaires.
 - Activer la détection de secrets et la protection des pushes ainsi que les alertes Dependabot lorsque ces options sont disponibles.
 
+## Retirer une source
+
+La liste des extensions actives et retirées se trouve uniquement dans `.github/scripts/catalogue.py`. Pour retirer une source :
+
+1. Supprimer son dossier dans `src/`, son logo et son entrée dans `assets/source-logos/logo-audit.json`.
+2. Dans `catalogue.py`, déplacer son nom de `EXPECTED_MODULES` vers `RETIRED_SLUGS` et ajouter ses identifiants à `RETIRED_SOURCE_IDS`.
+
+Après la fusion, la publication retire la source de l'index et supprime définitivement ses APK et JAR des Releases. Une application déjà installée reste sur le téléphone jusqu'à sa désinstallation manuelle.
+
 ## Maintenance
 
-Conserver le catalogue actif, les versions de secours et toutes les URL historiques des Releases. La maintenance peut classer d'anciennes Releases comme préversions, mais ne supprime ni Releases ni fichiers des sources conservées. Le nettoyage d'anciens journaux Actions est manuel et désactivé par défaut. Ne pas réécrire l'historique Git à des fins d'entretien ordinaire.
+La maintenance conserve les quatre Releases les plus récentes, dont l'index actif et une version de secours compatible. Les Releases plus anciennes et leurs URL sont supprimées, ainsi que les anciens journaux Actions. Elle s'arrête sans rien supprimer si le catalogue ne correspond pas à `catalogue.py`. Ne pas réécrire l'historique Git à des fins d'entretien ordinaire.
+
+GitHub suspend les tâches planifiées d'un dépôt public après 60 jours sans activité. Dans ce cas, réactiver la sauvegarde hebdomadaire et le contrôle mensuel depuis l'onglet Actions. Les sauvegardes Actions expirent après 35 jours : en télécharger une régulièrement.

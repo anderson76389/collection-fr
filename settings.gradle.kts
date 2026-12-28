@@ -6,7 +6,10 @@ pluginManagement {
         google()
         mavenCentral()
         gradlePluginPortal()
-        maven(url = "https://www.jitpack.io")
+        maven(url = "https://www.jitpack.io") {
+            // JitPack builds arbitrary GitHub projects: never let it answer for other groups.
+            content { includeGroupByRegex("com\\.github\\..+") }
+        }
     }
 }
 
@@ -33,7 +36,10 @@ dependencyResolutionManagement {
         }
         google()
         mavenCentral()
-        maven(url = "https://www.jitpack.io")
+        maven(url = "https://www.jitpack.io") {
+            // JitPack builds arbitrary GitHub projects: never let it answer for other groups.
+            content { includeGroupByRegex("com\\.github\\..+") }
+        }
     }
 }
 

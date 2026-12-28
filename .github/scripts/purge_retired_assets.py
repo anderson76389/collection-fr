@@ -4,16 +4,9 @@
 Runs after publishing the retained catalogue. Never delete releases, tags, branches,
 or other extensions' assets. Fail closed if live or retained rollback assets are missing.
 """
-import re
+from catalogue import RETIRED_ASSET
 from maintain_github_history import (
     api, paginated, read_index, live_assets, retained_extensions, select_upgrade_indexes,
-)
-
-RETIRED_ASSET = re.compile(
-    r"(?i)^(?:MAKOFF-|tachiyomi-)(?:(?:all|fr|en|es)\.)?"
-    r"(?:manhuarm|banana-?scan|epsilon-?scan|soft-?epsilon-?scan|"
-    r"crunchyscan(?:unoriginal)?|harmony-?scans?|japscan|sushiscan(?:fr)?|phenixscans|scan-?reader|banchan-?scan|solaris-?scans?|cosplay-?tele|say-?manhwa)"
-    r"-v\d+(?:\.\d+)+\.(?:apk|jar)$"
 )
 
 
