@@ -17,6 +17,7 @@ on:
       - "lib/**"
       - "core/**"
       - ".github/workflows/build-and-publish.yml"
+      - ".github/scripts/catalogue.py"
       - ".github/scripts/publish_index.py"
       - ".github/scripts/purge_retired_assets.py"
       - ".github/scripts/verify_catalog_integrity.py"
@@ -97,39 +98,10 @@ jobs:
           KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          modules=(
-            :src:fr:mangakawaii
-
-            :src:all:mangadex
-
-            :src:fr:hentaiorigines
-            :src:fr:ortegascans
-            :src:fr:lelmanga
-
-            :src:all:olympusscanlation
-
-            :src:fr:animesama
-            :src:fr:astralmanga
-            :src:fr:dassouscan
-            :src:fr:mangascantrad
-            :src:fr:mangasoriginesfr
-            :src:fr:rimuscans
-            :src:fr:scanvf
-            :src:fr:blossomscans
-            :src:fr:pantheonscan
-            :src:all:asurascans
-            :src:fr:mangaball
-            :src:all:flamecomics
-            :src:all:hivescans
-            :src:fr:scanmanga
-            :src:fr:webtoons
-            :src:fr:poseidonscans
-            :src:fr:raijinscans
-            :src:fr:bdplus
-          )
           tasks=()
-          for module in "${modules[@]}"; do
-            tasks+=("$module:assembleRelease")
+          for build_file in src/*/*/build.gradle.kts; do
+            module="${build_file%/build.gradle.kts}"
+            tasks+=(":${module//\//:}:assembleRelease")
           done
           ./gradlew --no-daemon "${tasks[@]}"
 

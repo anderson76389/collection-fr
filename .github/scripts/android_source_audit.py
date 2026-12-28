@@ -13,6 +13,8 @@ import time
 import urllib.request
 import xml.etree.ElementTree as ET
 
+from catalogue import EXPECTED_COUNT
+
 OUT = Path("android-audit")
 OUT.mkdir(exist_ok=True)
 PACKAGE = "app.mihon"
@@ -118,16 +120,8 @@ def main():
     candidates = {slug: "src/fr/" + slug for slug in ("rimuscans", "scanvf", "mangascantrad")}
     all_extensions = index["extensionList"]["extensions"]
     selected = {slug for slug in os.environ.get("SOURCE_AUDIT_ONLY", "").split(",") if slug}
-    certificate = SIGNING_KEY
-    preview = os.environ.get("SCANMANGA_PREVIEW_CERT")
-    if preview:
-        # Only the local debug-signed APK built for this disposable PR emulator.
-        assert not PUBLISHED_ONLY and os.environ.get("GITHUB_EVENT_NAME") == "pull_request"
-        assert selected == {"scanmanga"} and re.fullmatch("[a-f0-9]{64}", preview)
-        certificate = preview
-        candidates = {"scanmanga": "src/fr/scanmanga"}
     if PUBLISHED_ONLY:
-        assert len(all_extensions) == 24, "Unexpected published catalogue count"
+        assert len(all_extensions) == EXPECTED_COUNT, "Unexpected published catalogue count"
         assert selected, "Published audit requires an explicit batch"
         extensions = [e for e in all_extensions if e["packageName"].split(".")[-1] in selected]
         assert len(extensions) == len(selected), "Missing or duplicate selected package"
@@ -136,12 +130,6 @@ def main():
         for ext in extensions:
             module = Path(candidates[ext["packageName"].split(".")[-1]])
             info = json.loads((module / "build/keiyoushi-source-info.json").read_text())
-            if preview:
-                assert info["packageName"] == "eu.kanade.tachiyomi.extension.fr.scanmangatest"
-                assert str(info["sources"][0]["id"]) != "2062108502806113139"
-                ext["packageName"] = info["packageName"]
-                ext["sources"][0]["name"] = "Scan-Manga Test"
-                selected = {"scanmangatest"}
             ext["versionCode"] = str(info["versionCode"])
             ext["versionName"] = str(info["versionName"])
             ext["resources"]["apkUrl"] = next((module / "build/outputs/apk/release").glob("*.apk")).resolve().as_uri()
@@ -151,7 +139,7 @@ def main():
         path = OUT / (ext["packageName"] + ".apk")
         download(ext["resources"]["apkUrl"], path)
         signatures = subprocess.check_output([str(signer), "verify", "--print-certs", str(path)], text=True)
-        assert certificate in signatures.lower(), ext["packageName"]
+        assert SIGNING_KEY in signatures.lower(), ext["packageName"]
         print("INSTALL_EXTENSION", ext["name"], ext["versionName"],
               adb("install", "-r", str(path), timeout=90).strip(), flush=True)
         path.unlink()
@@ -182,7 +170,7 @@ def main():
     preference("boolean", "pref_show_page_number_key", "true")
     preference("set", "source_languages", items=["fr", "all"])
     preference("set", "__APP_STATE_trusted_extensions", items=[
-        e["packageName"] + ":" + e["versionCode"] + ":" + certificate for e in extensions])
+        e["packageName"] + ":" + e["versionCode"] + ":" + SIGNING_KEY for e in extensions])
     test_preferences = OUT / "test-preferences.xml"
     ET.ElementTree(root).write(test_preferences, encoding="utf-8", xml_declaration=True)
     adb("push", str(test_preferences), "/data/local/tmp/audit-prefs.xml")
@@ -277,10 +265,6 @@ def main():
                 return state
 
             tap(found)
-            if preview:
-                from scanmanga_preview import check_reader
-                result["status"] = check_reader(adb, ui, tap, cards, texts, catalogue_state, result)
-                continue
             state = catalogue_state("popular")
             popular_titles = [t for card in cards(state) for t in texts(card)]
             query = next((word for title in popular_titles for word in re.findall(r"[A-Za-z0-9]{3,24}", title)

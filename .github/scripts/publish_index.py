@@ -7,6 +7,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from catalogue import EXPECTED_MODULES, RETIRED_PACKAGES, RETIRED_SOURCE_IDS
+
 SOURCE_DIR = Path(os.environ["SOURCE_DIR"])
 REPO_DIR = Path(os.environ["REPO_DIR"])
 REPOSITORY = os.environ["GITHUB_REPOSITORY"]
@@ -15,50 +17,6 @@ FINGERPRINT = os.environ["SIGNING_FINGERPRINT"].replace(":", "").lower()
 if len(FINGERPRINT) != 64 or any(char not in "0123456789abcdef" for char in FINGERPRINT):
     raise ValueError("SIGNING_FINGERPRINT must be a SHA-256 certificate fingerprint")
 RELEASE_TAG = COMMIT_SHA[:7]
-
-# These packages are permanently excluded, independent of their source directory.
-RETIRED_SLUGS = {
-    "manhuarm", "epsilonscan", "softepsilonscan", "bananascan", "crunchyscan",
-    "crunchyscanunoriginal", "harmonyscan", "harmonyscans", "japscan",
-    "sushiscan", "sushiscanfr", "phenixscans", "scanreader", "banchanscan", "solarisscans", "cosplaytele", "saymanhwa",
-}
-RETIRED_PACKAGES = {
-    f"eu.kanade.tachiyomi.extension.{language}.{slug}"
-    for language in ("all", "fr", "en", "es")
-    for slug in RETIRED_SLUGS
-}
-RETIRED_SOURCE_IDS = {"7395748658970167454", "1085765242853690038", "1172624746268381921", "8537659881437820380", "6450715347254021327", "8593333389489308586"}
-
-EXPECTED_MODULES = {
-    "src/fr/mangakawaii",
-
-    "src/all/mangadex",
-
-    "src/fr/hentaiorigines",
-    "src/fr/ortegascans",
-    "src/fr/lelmanga",
-
-    "src/all/olympusscanlation",
-
-    "src/fr/animesama",
-    "src/fr/astralmanga",
-    "src/fr/dassouscan",
-    "src/fr/mangascantrad",
-    "src/fr/mangasoriginesfr",
-    "src/fr/rimuscans",
-    "src/fr/scanvf",
-    "src/fr/blossomscans",
-    "src/fr/pantheonscan",
-    "src/all/asurascans",
-    "src/fr/mangaball",
-    "src/all/flamecomics",
-    "src/all/hivescans",
-    "src/fr/scanmanga",
-    "src/fr/webtoons",
-    "src/fr/poseidonscans",
-    "src/fr/raijinscans",
-    "src/fr/bdplus",
-}
 
 
 def run_gh(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:

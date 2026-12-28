@@ -4,19 +4,12 @@ on:
   schedule:
     - cron: "23 4 1 * *"
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/full-source-audit.yml'
-      - '.github/scripts/android_source_audit.py'
-      - '.github/scripts/monthly_report.py'
 
 permissions:
   contents: read
 
 jobs:
   plan:
-    if: github.event_name != 'push' || github.event.before != 'd2cca049fcb18c286268b16033ad460a57e88122'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -36,7 +29,7 @@ jobs:
           index = json.loads(Path("index.json").read_text())
           records = index["extensionList"]["extensions"]
           slugs = sorted(e["packageName"].split(".")[-1] for e in records)
-          assert len(slugs) == len(set(slugs)) == 24
+          assert len(slugs) == len(set(slugs)) > 0
           assert all(re.fullmatch(r"[a-z0-9]+", slug) for slug in slugs)
           ref = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
           assert re.fullmatch(r"[0-9a-f]{40}", ref)

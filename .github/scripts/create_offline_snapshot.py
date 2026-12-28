@@ -14,6 +14,8 @@ import subprocess
 import tempfile
 from urllib.parse import unquote, urlsplit
 
+from catalogue import RETIRED_PACKAGES
+
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "anderson76389/collection-fr")
 OUT = Path(os.environ.get("BACKUP_OUTPUT_DIR", "offline-export")).resolve()
@@ -59,7 +61,7 @@ def index_from_mirror(mirror: Path, archive: Path) -> list[dict]:
     index = json.loads((archive / "index.json").read_text(encoding="utf-8"))
     extensions = index["extensionList"]["extensions"]
     assert extensions and len({x["packageName"] for x in extensions}) == len(extensions), "Empty or duplicate catalogue"
-    assert all(not x["packageName"].endswith((".manhuarm", ".scanreader", ".banchanscan", ".solarisscans", ".cosplaytele", ".saymanhwa")) for x in extensions)
+    assert all(x["packageName"] not in RETIRED_PACKAGES for x in extensions)
     assert len(index["signingKey"]) == 64
     return extensions
 

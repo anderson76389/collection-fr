@@ -1,11 +1,6 @@
 name: Safe history and release maintenance
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/maintenance.yml"
-      - ".github/scripts/maintain_github_history.py"
   workflow_run:
     workflows: ["Build and publish personal extensions"]
     branches: [main]
@@ -35,7 +30,7 @@ jobs:
   housekeeping:
     # The script itself verifies the newest release and every active download URL.
     # Run even if a post-publication housekeeping step failed.
-    if: github.ref == 'refs/heads/main' && (github.event_name != 'push' || github.event.before != 'd2cca049fcb18c286268b16033ad460a57e88122')
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

@@ -3,18 +3,16 @@
 
 This script deliberately does not fetch anything from the network.
 """
-import ast
 import json
-import re
 import struct
 from pathlib import Path
 
+from catalogue import EXPECTED_MODULES, RETIRED_SLUGS
+
 ROOT = Path(__file__).resolve().parents[2]
-PUBLISHER = ROOT / ".github/scripts/publish_index.py"
 LOGOS = ROOT / "assets/source-logos"
 PNG_HEADER = b"\x89PNG\r\n\x1a\n"
 DENSITIES = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
-RETIRED = {"epsilonscan", "softepsilonscan", "bananascan", "crunchyscan", "harmonyscan", "harmonyscans", "manhuarm", "japscan", "sushiscan", "sushiscanfr", "phenixscans", "crunchyscanunoriginal", "scanreader", "banchanscan", "solarisscans", "cosplaytele", "saymanhwa"}
 
 
 def png_size(path: Path) -> tuple[int, int]:
@@ -25,19 +23,8 @@ def png_size(path: Path) -> tuple[int, int]:
     return struct.unpack(">II", header[16:24])
 
 
-def expected_modules() -> set[str]:
-    match = re.search(
-        r"^EXPECTED_MODULES\s*=\s*(\{.*?\})",
-        PUBLISHER.read_text(encoding="utf-8"),
-        re.MULTILINE | re.DOTALL,
-    )
-    if not match:
-        raise AssertionError("Cannot parse EXPECTED_MODULES")
-    return set(ast.literal_eval(match.group(1)))
-
-
 def main() -> None:
-    expected = expected_modules()
+    expected = EXPECTED_MODULES
     actual = {
         item.parent.relative_to(ROOT).as_posix()
         for item in ROOT.glob("src/*/*/build.gradle.kts")
@@ -45,8 +32,7 @@ def main() -> None:
     assert expected == actual, (
         f"Publisher modules differ from checkout: missing={expected - actual}, extra={actual - expected}"
     )
-    assert len(expected) == 24, f"Expected 24 selected extensions, found {len(expected)}"
-    assert not RETIRED.intersection({Path(x).name for x in expected}), "Retired source reintroduced"
+    assert not RETIRED_SLUGS.intersection({Path(x).name for x in expected}), "Retired source reintroduced"
     logo_files = {f.name for f in LOGOS.glob("*-icon.png")}
     needed = {f"{Path(module).name}-icon.png" for module in expected}
     assert logo_files == needed, (

@@ -9,3 +9,24 @@ updates:
       actions:
         patterns:
           - "*"
+
+  # Build tools only: Mihon provides the runtime libraries, so their versions
+  # must follow the host application and are updated by hand.
+  - package-ecosystem: "gradle"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 1
+    groups:
+      build-tools:
+        patterns:
+          - "*"
+    ignore:
+      - dependency-name: "com.github.*"
+      - dependency-name: "com.squareup.okhttp3:*"
+      - dependency-name: "com.squareup.zstd:*"
+      - dependency-name: "io.reactivex:*"
+      - dependency-name: "org.jetbrains.kotlinx:*"
+      - dependency-name: "org.jsoup:*"
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
